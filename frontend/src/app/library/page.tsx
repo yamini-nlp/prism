@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -36,6 +36,11 @@ export default function LibraryPage() {
     mode: "onChange",
     defaultValues: { search: "", library: "All" },
   });
+
+  useEffect(() => {
+    const doc = new URLSearchParams(window.location.search).get("doc");
+    if (doc) setValue("search", doc);
+  }, [setValue]);
 
   const search = watch("search") || "";
   const activeLib = watch("library") || "All";
