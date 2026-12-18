@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import uuid
@@ -77,7 +78,9 @@ def validate_upload_content(ext: str, content: bytes) -> None:
         if not _looks_like_docx(content):
             raise ValidationAppError("File content does not match a valid DOCX file.", details={"file_extension": ext})
     elif ext == ".doc":
-        if not (_looks_like_legacy_doc(content) or _looks_like_docx(content)):
+        if _looks_like_legacy_doc(content):
+            raise ValidationAppError("Legacy binary .doc files can't be read. Save the file as .docx and upload it again.", details={"file_extension": ext})
+        if not _looks_like_docx(content):
             raise ValidationAppError("File content does not match a valid DOC file.", details={"file_extension": ext})
     elif ext == ".txt":
         if not _looks_like_text(content):
@@ -105,14 +108,17 @@ async def read_upload_with_limit(file: UploadFile, max_bytes: int) -> bytes:
 
 def extract_pdf(path: str) -> str:
     reader = PdfReader(path)
-    text = ""
-    for page in reader.pages:
-        text += page.extract_text() or ""
-    return text.strip()
+    return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
 
 def extract_docx(path: str) -> str:
     doc = DocxDocument(path)
-    return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+    parts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables:
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+            if cells:
+                parts.append(" | ".join(cells))
+    return "\n".join(parts)
 
 async def process_upload(job_id: str, content: bytes, filename: str, ext: str, session_id: str):
     async with AsyncSessionLocal() as db:
@@ -128,9 +134,9 @@ async def process_upload(job_id: str, content: bytes, filename: str, ext: str, s
 
             try:
                 if ext == ".pdf":
-                    text = extract_pdf(tmp_path)
+                    text = await asyncio.to_thread(extract_pdf, tmp_path)
                 elif ext in (".docx", ".doc"):
-                    text = extract_docx(tmp_path)
+                    text = await asyncio.to_thread(extract_docx, tmp_path)
                 elif ext == ".txt":
                     text = content.decode("utf-8", errors="ignore")
                 else:
@@ -152,7 +158,15 @@ async def process_upload(job_id: str, content: bytes, filename: str, ext: str, s
                 return
 
             await set_job_stage(db, job_id, "embedding")
-            count = await embed_and_store(db, chunks, source=filename or "Uploaded Document", session_id=session_id)
+            source_type = "pdf" if ext == ".pdf" else "docx" if ext in (".docx", ".doc") else "text"
+            count = await embed_and_store(
+                db,
+                chunks,
+                source=filename or "Uploaded Document",
+                session_id=session_id,
+                source_type=source_type,
+                should_abort=lambda: is_job_cancelled(db, job_id),
+            )
 
             if await is_job_cancelled(db, job_id):
                 return
@@ -163,6 +177,7 @@ async def process_upload(job_id: str, content: bytes, filename: str, ext: str, s
                 "chunks_created": count,
                 "characters_extracted": len(text),
                 "preview": text[:500] + ("..." if len(text) > 500 else ""),
+                "summary_text": text[:12000],
             })
         except Exception as e:
             await set_job_error(db, job_id, str(e))
