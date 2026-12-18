@@ -2,14 +2,16 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, Zap } from "lucide-react";
+import { LogOut, X, Zap } from "lucide-react";
+import { getCurrentUser, logout } from "@/lib/auth";
 import { isNoChromeRoute, navLinks } from "@/lib/navigation";
 import { useUIStore } from "@/lib/store";
 
 export default function MobileDrawer() {
   const pathname = usePathname();
+  const router = useRouter();
   const open = useUIStore((s) => s.mobileDrawerOpen);
   const setOpen = useUIStore((s) => s.setMobileDrawerOpen);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -58,6 +60,14 @@ export default function MobileDrawer() {
       previouslyFocusedRef.current?.focus();
     };
   }, [open, setOpen]);
+
+  async function handleLogout() {
+    setOpen(false);
+    await logout();
+    router.push("/login");
+  }
+
+  const user = getCurrentUser();
 
   if (isNoChromeRoute(pathname || "/")) return null;
 
@@ -125,6 +135,21 @@ export default function MobileDrawer() {
                 );
               })}
             </nav>
+
+            {user && (
+              <div className="mt-auto flex items-center justify-between gap-3 border-t border-white/10 px-4 py-4">
+                <div className="min-w-0 truncate text-[12.5px] font-medium text-white/85">{user.email}</div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  aria-label="Log out"
+                  title="Log out"
+                  className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-white/80 outline-none transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-brand-400"
+                >
+                  <LogOut size={15} aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </motion.div>
         </div>
       )}
