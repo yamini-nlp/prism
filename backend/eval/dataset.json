@@ -38,5 +38,10 @@
     {"question": "What painting technique did Leonardo da Vinci develop involving subtle blending of tones?", "expected_answer": "Sfumato.", "expected_source": "renaissance_art.txt"},
     {"question": "What material was Michelangelo's sculpture of David carved from?", "expected_answer": "A single block of marble.", "expected_source": "renaissance_art.txt"},
     {"question": "Who commissioned Michelangelo to paint the Sistine Chapel ceiling?", "expected_answer": "Pope Julius II.", "expected_source": "renaissance_art.txt"},
-    {"question": "What fresco did Raphael paint depicting a gathering of classical philosophers?", "expected_answer": "The School of Athens.", "expected_source": "renaissance_art.txt"}
-  ]
+    {"question": "What fresco did Raphael paint depicting a gathering of classical philosophers?", "expected_answer": "The School of Athens.", "expected_source": "renaissance_art.txt"},
+    {"question": "What is the boiling point of liquid nitrogen?", "answerable": false, "topic": "photosynthesis.txt"},
+    {"question": "Which Roman emperor built a wall across northern Britain?", "answerable": false, "topic": "roman_empire.txt"},
+    {"question": "How many qubits does the largest commercial quantum computer currently have?", "answerable": false, "topic": "quantum_computing.txt"},
+    {"question": "What was the average price of a kilogram of coffee beans last year?", "answerable": false, "topic": "coffee_processing.txt"},
+    {"question": "In what year was Leonardo da Vinci born?", "answerable": false, "topic": "renaissance_art.txt"}
+]
