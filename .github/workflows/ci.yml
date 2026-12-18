@@ -70,7 +70,6 @@ jobs:
       - name: Run pytest with coverage
         env:
           ENVIRONMENT: development
-          APP_API_KEY: test-api-key
           GROQ_API_KEY: test-groq-key
           JWT_SECRET_KEY: test-jwt-secret-key-for-ci-only
           DATABASE_URL: postgresql+asyncpg://prism:prism@localhost:5432/prism_test
