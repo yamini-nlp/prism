@@ -1,7 +1,15 @@
-from fastapi import APIRouter, Request, Depends, BackgroundTasks
-from sqlalchemy.ext.asyncio import AsyncSession
+import asyncio
+import io
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlparse
+
 import httpx
 from bs4 import BeautifulSoup
+from fastapi import APIRouter, Request, Depends, BackgroundTasks
+from pypdf import PdfReader
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from core.embedder import chunk_text, embed_and_store
 from core.auth import get_current_user, get_session_id
 from core.models import User
@@ -9,9 +17,57 @@ from core.limiter import limiter
 from core.jobs import create_job, set_job_result, set_job_error, set_job_stage, is_job_cancelled
 from core.db import get_db, AsyncSessionLocal
 from core.errors import ValidationAppError
+from core.config import settings
 from core import schemas
 
 router = APIRouter()
+
+MAX_REDIRECTS = 5
+
+
+async def ensure_public_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValidationAppError("Enter a valid http or https URL.")
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(parsed.hostname, None, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
+        raise ValidationAppError("Could not resolve the URL's host name.")
+    for info in infos:
+        if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
+            raise ValidationAppError("URLs pointing to private or local network addresses are not allowed.")
+
+
+async def fetch_url(url: str) -> httpx.Response:
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+        for _ in range(MAX_REDIRECTS + 1):
+            await ensure_public_url(url)
+            async with client.stream("GET", url, headers={"User-Agent": "Mozilla/5.0"}) as response:
+                location = response.headers.get("location")
+                if response.is_redirect and location:
+                    url = urljoin(url, location)
+                    continue
+                response.raise_for_status()
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > settings.max_upload_size_bytes:
+                        raise ValidationAppError("The page at this URL is too large to ingest.")
+                headers = {"content-type": response.headers.get("content-type", "")}
+                return httpx.Response(response.status_code, headers=headers, content=bytes(body), request=response.request)
+    raise ValidationAppError("The URL redirected too many times.")
+
+
+def extract_url_text(response: httpx.Response) -> str:
+    content_type = response.headers.get("content-type", "").lower()
+    if "application/pdf" in content_type or response.content[:5] == b"%PDF-":
+        reader = PdfReader(io.BytesIO(response.content))
+        return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+    soup = BeautifulSoup(response.text, "html.parser")
+    for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
+        tag.decompose()
+    return soup.get_text(separator="\n", strip=True)
+
 
 async def process_text(job_id: str, text: str, source: str, session_id: str):
     async with AsyncSessionLocal() as db:
@@ -22,17 +78,17 @@ async def process_text(job_id: str, text: str, source: str, session_id: str):
             await set_job_stage(db, job_id, "parsing")
             title = text.strip()[:60]
 
-            if await is_job_cancelled(db, job_id):
-                return
-
             await set_job_stage(db, job_id, "chunking")
             chunks = chunk_text(text)
-
-            if await is_job_cancelled(db, job_id):
+            if not chunks:
+                await set_job_error(db, job_id, "The text is too short to ingest.")
                 return
 
             await set_job_stage(db, job_id, "embedding")
-            count = await embed_and_store(db, chunks, source=source, session_id=session_id, source_type="text", title=title)
+            count = await embed_and_store(
+                db, chunks, source=source, session_id=session_id, source_type="text", title=title,
+                should_abort=lambda: is_job_cancelled(db, job_id),
+            )
 
             if await is_job_cancelled(db, job_id):
                 return
@@ -43,9 +99,11 @@ async def process_text(job_id: str, text: str, source: str, session_id: str):
                 "chunks_created": count,
                 "characters": len(text),
                 "preview": text[:500] + ("..." if len(text) > 500 else ""),
+                "summary_text": text[:12000],
             })
         except Exception as e:
             await set_job_error(db, job_id, str(e))
+
 
 async def process_url(job_id: str, url: str, session_id: str):
     async with AsyncSessionLocal() as db:
@@ -54,14 +112,8 @@ async def process_url(job_id: str, url: str, session_id: str):
                 return
 
             await set_job_stage(db, job_id, "parsing")
-
-            with httpx.Client(timeout=15.0, follow_redirects=True) as client:
-                response = client.get(url, headers={"User-Agent": "Mozilla/5.0"})
-                response.raise_for_status()
-            soup = BeautifulSoup(response.text, "html.parser")
-            for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
-                tag.decompose()
-            text = soup.get_text(separator="\n", strip=True)
+            response = await fetch_url(url)
+            text = await asyncio.to_thread(extract_url_text, response)
 
             if await is_job_cancelled(db, job_id):
                 return
@@ -73,11 +125,11 @@ async def process_url(job_id: str, url: str, session_id: str):
             await set_job_stage(db, job_id, "chunking")
             chunks = chunk_text(text)
 
-            if await is_job_cancelled(db, job_id):
-                return
-
             await set_job_stage(db, job_id, "embedding")
-            count = await embed_and_store(db, chunks, source=url, session_id=session_id, source_type="url", title=url[:60])
+            count = await embed_and_store(
+                db, chunks, source=url, session_id=session_id, source_type="url", title=url[:60],
+                should_abort=lambda: is_job_cancelled(db, job_id),
+            )
 
             if await is_job_cancelled(db, job_id):
                 return
@@ -88,9 +140,11 @@ async def process_url(job_id: str, url: str, session_id: str):
                 "chunks_created": count,
                 "characters_extracted": len(text),
                 "preview": text[:500] + ("..." if len(text) > 500 else ""),
+                "summary_text": text[:12000],
             })
         except Exception as e:
             await set_job_error(db, job_id, str(e))
+
 
 @router.post(
     "/text",
@@ -107,6 +161,7 @@ async def ingest_text(request: Request, background_tasks: BackgroundTasks, body:
     job_id = await create_job(db, session_id=session_id)
     background_tasks.add_task(process_text, job_id, body.text, body.source, session_id)
     return schemas.JobAcceptedResponse(job_id=job_id)
+
 
 @router.post(
     "/url",
