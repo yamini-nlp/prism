@@ -8,6 +8,10 @@ import { S, C } from "@/lib/styles";
 import { bootstrapSession, getCurrentUser, type CurrentUser } from "@/lib/auth";
 import { useResetDocuments } from "@/lib/queries/documents";
 import { toast } from "@/lib/toast";
+import {
+  DEFAULT_NOTIFICATION_PREFS, loadDisplayName, loadNotificationPrefs, notificationsStorageKey, profileStorageKey,
+  type NotificationPrefs,
+} from "@/lib/preferences";
 import { updatePassword, ApiError } from "@/lib/api";
 import {
   profileSettingsSchema, type ProfileSettingsFormValues,
@@ -17,50 +21,6 @@ import {
   User, Mail, Lock, Bell, ShieldAlert, Save, Loader2,
   Info, Trash2, CheckCircle2,
 } from "lucide-react";
-
-const PROFILE_STORAGE_PREFIX = "prism_profile_display_name";
-const NOTIFICATIONS_STORAGE_PREFIX = "prism_notification_prefs";
-
-interface NotificationPrefs {
-  evaluationComplete: boolean;
-  ingestionErrors: boolean;
-  weeklySummary: boolean;
-}
-
-const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  evaluationComplete: true,
-  ingestionErrors: true,
-  weeklySummary: false,
-};
-
-function profileStorageKey(userId: string): string {
-  return `${PROFILE_STORAGE_PREFIX}:${userId}`;
-}
-
-function notificationsStorageKey(userId: string): string {
-  return `${NOTIFICATIONS_STORAGE_PREFIX}:${userId}`;
-}
-
-function loadDisplayName(userId: string | null): string {
-  if (typeof window === "undefined" || !userId) return "";
-  try {
-    return localStorage.getItem(profileStorageKey(userId)) || "";
-  } catch {
-    return "";
-  }
-}
-
-function loadNotificationPrefs(userId: string | null): NotificationPrefs {
-  if (typeof window === "undefined" || !userId) return DEFAULT_NOTIFICATION_PREFS;
-  try {
-    const raw = localStorage.getItem(notificationsStorageKey(userId));
-    if (!raw) return DEFAULT_NOTIFICATION_PREFS;
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_NOTIFICATION_PREFS, ...parsed };
-  } catch {
-    return DEFAULT_NOTIFICATION_PREFS;
-  }
-}
 
 const sectionCardStyle = { ...S.card, padding: 26 } as const;
 
@@ -407,7 +367,6 @@ export default function SettingsPage() {
                 {[
                   { key: "evaluationComplete" as const, label: "Evaluation runs finish", desc: "Notify me when a manual evaluation re-run completes." },
                   { key: "ingestionErrors" as const, label: "Ingestion errors", desc: "Notify me if a document upload or ingest job fails." },
-                  { key: "weeklySummary" as const, label: "Weekly summary", desc: "Send a weekly digest of activity across my workspace." },
                 ].map((item, i, arr) => (
                   <div key={item.key} style={{
                     display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14,
@@ -440,7 +399,7 @@ export default function SettingsPage() {
               </div>
 
               <div style={{ fontSize: 11, color: C.textMuted, marginBottom: 14 }}>
-                Saved locally in this browser. Prism doesn't currently deliver email or push notifications.
+                Saved locally in this browser. These control the in-app toast messages.
               </div>
 
               <motion.button
