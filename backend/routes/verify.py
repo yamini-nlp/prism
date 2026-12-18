@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from core.verifier import split_into_claims, verify_claims
+from core.verifier import split_into_claims, verify_claims, summarize_grounding
 from core.auth import get_current_user, get_session_id
 from core.models import User, Verification
 from core.db import get_db, ensure_session
@@ -17,11 +17,7 @@ router = APIRouter()
 async def verify(body: schemas.VerifyRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     claims = split_into_claims(body.answer)
     results = verify_claims(claims, body.context_chunks)
-    supported = sum(1 for r in results if r["label"] == "supported")
-    uncertain = sum(1 for r in results if r["label"] == "uncertain")
-    total = len(results)
-    unsupported = total - supported - uncertain
-    grounding_score = round(supported / total * 100, 1) if total > 0 else 0.0
+    stats = summarize_grounding(results)
 
     session_id = get_session_id(current_user)
     try:
@@ -30,10 +26,10 @@ async def verify(body: schemas.VerifyRequest, current_user: User = Depends(get_c
             session_id=session_id,
             answer=body.answer,
             claims=results,
-            total_claims=total,
-            supported_count=supported,
-            unsupported_count=unsupported,
-            grounding_score=grounding_score,
+            total_claims=stats["total_claims"],
+            supported_count=stats["supported_count"],
+            unsupported_count=stats["unsupported_count"],
+            grounding_score=stats["grounding_score"],
         ))
         await db.commit()
     except Exception:
@@ -41,9 +37,5 @@ async def verify(body: schemas.VerifyRequest, current_user: User = Depends(get_c
 
     return schemas.VerifyResponse(
         claims=[schemas.ClaimResult(**r) for r in results],
-        total_claims=total,
-        supported_count=supported,
-        unsupported_count=unsupported,
-        uncertain_count=uncertain,
-        grounding_score=grounding_score,
+        **stats,
     )
