@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { streamGenerate, fetchEvalReport, runEvalReport, type GenerateRequestBody, type EvalReportResponse, type UploadJobResponse } from "@/lib/api";
+import { streamGenerate, fetchEvalReport, fetchEvalStatus, runEvalReport, type GenerateRequestBody, type EvalReportResponse, type EvalStatusResponse, type UploadJobResponse } from "@/lib/api";
 
 export interface GenerateVariables extends GenerateRequestBody {
   onEvent: (event: string, data: any) => void;
@@ -27,5 +27,19 @@ export function useEvalReport(options?: { refetchInterval?: number | false; refe
 export function useRunEvalReport() {
   return useMutation<UploadJobResponse, Error, void>({
     mutationFn: () => runEvalReport(),
+  });
+}
+
+export const evalStatusQueryKey = ["eval-status"] as const;
+
+export function useEvalStatus() {
+  return useQuery<EvalStatusResponse>({
+    queryKey: evalStatusQueryKey,
+    queryFn: fetchEvalStatus,
+    refetchInterval: (query) => {
+      const status = query.state.data?.job?.status;
+      return status === "pending" || status === "processing" ? 2000 : false;
+    },
+    refetchOnWindowFocus: false,
   });
 }
