@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth import get_current_user, get_session_id
 from core.db import get_db, ensure_session
-from core.limiter import limiter, AUTH_RATE_LIMIT
+from core.limiter import limiter, AUTH_RATE_LIMIT, REFRESH_RATE_LIMIT
 from core.models import User, RefreshToken
 from core.security import (
     hash_password,
@@ -124,7 +124,7 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
 
 
 @router.post("/refresh")
-@limiter.limit(AUTH_RATE_LIMIT)
+@limiter.limit(REFRESH_RATE_LIMIT)
 async def refresh(request: Request, body: RefreshRequest, db: AsyncSession = Depends(get_db)):
     payload = decode_token(body.refresh_token)
     if payload is None or payload.get("type") != "refresh":
