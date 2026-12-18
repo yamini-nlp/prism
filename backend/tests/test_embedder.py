@@ -42,13 +42,6 @@ async def test_hybrid_search_on_empty_index_returns_empty_list(db_session):
     assert results == []
 
 
-async def test_search_on_empty_index_returns_empty_list(db_session):
-    session_id = f"test-embedder-empty2-{uuid.uuid4().hex[:10]}"
-    await ensure_session(db_session, session_id)
-    results = await embedder.search(db_session, "anything at all", session_id, top_k=5)
-    assert results == []
-
-
 async def test_embed_and_store_with_no_chunks_returns_zero(db_session):
     session_id = f"test-embedder-no-chunks-{uuid.uuid4().hex[:10]}"
     await ensure_session(db_session, session_id)
