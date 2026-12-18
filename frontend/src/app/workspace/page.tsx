@@ -10,13 +10,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { conversationStorageKey, queryLogStorageKey, hashDocumentIds } from "@/lib/conversationStorage";
 import {
   Send, Loader2, BookOpen, CheckCircle, AlertTriangle, ChevronDown, ChevronUp,
-  Settings, RefreshCw, MessageSquarePlus, Inbox, RotateCcw,
+  RefreshCw, MessageSquarePlus, Inbox, RotateCcw,
 } from "lucide-react";
 import Link from "next/link";
 
-const STORAGE_KEY = "prism_settings";
-
-type GroundingClaim = { claim: string; label: "supported" | "unsupported"; confidence: number; supporting_chunk: string | null };
+type GroundingClaim = { claim: string; label: "supported" | "uncertain" | "unsupported"; confidence: number; supporting_chunk: string | null };
 type Message = {
   id: string;
   role: "user" | "assistant";
@@ -31,16 +29,7 @@ type Message = {
 };
 
 const DEFAULT_MODEL = "openai/gpt-oss-120b";
-const VALID_MODELS = new Set(["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
-
-function getSettings() {
-  if (typeof window === "undefined") return { model: DEFAULT_MODEL, topK: 5 };
-  try {
-    const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-    const model = VALID_MODELS.has(s.model) ? s.model : DEFAULT_MODEL;
-    return { model, topK: s.topK || 5 };
-  } catch { return { model: DEFAULT_MODEL, topK: 5 }; }
-}
+const SETTINGS = { model: DEFAULT_MODEL, topK: 5 };
 
 function logQuery(confidence: number, latency: number) {
   if (typeof window === "undefined") return;
@@ -107,7 +96,8 @@ function RenderMarkdown({ text, citations }: { text: string; citations?: Citatio
     <div style={{ fontSize: 14, color: "#111110", lineHeight: 1.78, fontWeight: 500 }}>
       {lines.map((line, li) => {
         const parts: React.ReactNode[] = [];
-        const rest = line;
+        const marker = line.match(/^(\d+\.|[-•])\s+/);
+        const rest = marker ? line.slice(marker[0].length) : line;
         let key = 0;
         const pattern = /(\*\*(.+?)\*\*|\*(.+?)\*|\[(\d+)\])/g;
         let last = 0;
@@ -130,16 +120,13 @@ function RenderMarkdown({ text, citations }: { text: string; citations?: Citatio
           last = m.index + m[0].length;
         }
         if (last < rest.length) parts.push(<span key={key++} style={{ color: "#111110" }}>{rest.slice(last)}</span>);
-        const isNumbered = /^\d+\.\s/.test(line);
-        const isBullet = /^[-•]\s/.test(line);
-
-        if (isNumbered || isBullet) {
+        if (marker) {
           return (
             <div key={li} style={{ display: "flex", gap: 9, marginBottom: 6 }}>
               <span style={{ color: C.accent, fontWeight: 700, flexShrink: 0, minWidth: 18 }}>
-                {isNumbered ? line.match(/^\d+/)?.[0] + "." : "•"}
+                {marker[1] === "-" ? "•" : marker[1]}
               </span>
-              <span style={{ color: "#111110" }}>{parts.length > 0 ? parts : rest.replace(/^(\d+\.|-|•)\s/, "")}</span>
+              <span style={{ color: "#111110" }}>{parts}</span>
             </div>
           );
         }
@@ -166,6 +153,7 @@ function CitationCard({ c }: { c: Citation }) {
 
 function GroundingBadge({ g }: { g: GroundingClaim }) {
   const supported = g.label === "supported";
+  const uncertain = g.label === "uncertain";
   const color = supported ? C.green : C.orange;
   const bg = supported ? "rgba(22,163,74,0.08)" : "rgba(234,88,12,0.08)";
   const border = supported ? "rgba(22,163,74,0.2)" : "rgba(234,88,12,0.2)";
@@ -180,7 +168,7 @@ function GroundingBadge({ g }: { g: GroundingClaim }) {
         <p style={{ fontSize: 12.5, color: C.textSec, lineHeight: 1.5, margin: 0 }}>{g.claim}</p>
         <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ fontSize: 10.5, fontWeight: 700, color, textTransform: "uppercase", letterSpacing: 0.3 }}>
-            {supported ? "Supported" : "Unsupported"}
+            {supported ? "Supported" : uncertain ? "Uncertain" : "Unsupported"}
           </span>
           <span style={{ fontSize: 10.5, color: C.textMuted }}>{g.confidence}% confidence</span>
         </div>
@@ -200,10 +188,6 @@ function AiMessage({ msg, onRegenerate, canRegenerate }: { msg: Message; onRegen
   const [open, setOpen] = useState(false);
   const [groundingOpen, setGroundingOpen] = useState(false);
   const isEmptyStreaming = !!msg.streaming && msg.content.length === 0;
-  // Defensive filter: strips out any stray empty/numbering-only claim
-  // fragments (e.g. a bare "1." with 0% confidence) so only real,
-  // meaningful claims are ever counted or rendered — including for
-  // conversations that were saved to localStorage before this fix.
   const grounding = sanitizeGrounding(msg.grounding);
 
   return (
@@ -238,13 +222,13 @@ function AiMessage({ msg, onRegenerate, canRegenerate }: { msg: Message; onRegen
             {grounding.every(g => g.label === "supported") ? (
               <>
                 <CheckCircle size={13} color={C.green} />
-                <span style={{ fontSize: 11, color: C.green, fontWeight: 600 }}>Fully grounded · No hallucinations detected</span>
+                <span style={{ fontSize: 11, color: C.green, fontWeight: 600 }}>Fully grounded · every claim supported by your sources</span>
               </>
             ) : (
               <>
                 <AlertTriangle size={13} color={C.orange} />
                 <span style={{ fontSize: 11, color: C.orange, fontWeight: 600 }}>
-                  {grounding.filter(g => g.label === "unsupported").length} unsupported claim{grounding.filter(g => g.label === "unsupported").length > 1 ? "s" : ""} detected
+                  {grounding.filter(g => g.label !== "supported").length} claim{grounding.filter(g => g.label !== "supported").length > 1 ? "s" : ""} not fully supported
                 </span>
               </>
             )}
@@ -336,17 +320,13 @@ export default function WorkspacePage() {
   const [input,    setInput]    = useState("");
   const [error,    setError]    = useState("");
   const [lastQuery, setLastQuery] = useState<string | null>(null);
-  const [settings, setSettings] = useState({ model: DEFAULT_MODEL, topK: 5 });
+  const settings = SETTINGS;
   const [hydrated, setHydrated] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const generateMutation = useGenerate();
   const { data: documents, isLoading: documentsLoading } = useDocuments();
   const docFingerprint = documentsLoading ? null : hashDocumentIds((documents || []).map((d: { id: string }) => d.id));
   const loadedFingerprintRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    setSettings(getSettings());
-  }, []);
 
   useEffect(() => {
     if (documentsLoading) return;
@@ -369,7 +349,7 @@ export default function WorkspacePage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, generateMutation.isPending]);
 
-  const runGeneration = useCallback((query: string, assistantId: string) => {
+  const runGeneration = useCallback((query: string, assistantId: string, regenerate = false) => {
     const t0 = Date.now();
     setError("");
     setLastQuery(query);
@@ -379,6 +359,7 @@ export default function WorkspacePage() {
         query,
         top_k: settings.topK,
         model: settings.model,
+        regenerate,
         onEvent: (event, data) => {
           if (event === "retrieval") {
             setMessages(m => m.map(msg => msg.id === assistantId ? {
@@ -449,7 +430,7 @@ export default function WorkspacePage() {
       streaming: true,
       errored: false,
     } : msg));
-    runGeneration(target.query, assistantId);
+    runGeneration(target.query, assistantId, true);
   };
 
   const retryLast = () => {
@@ -499,11 +480,6 @@ export default function WorkspacePage() {
               >
                 <MessageSquarePlus size={13} /> New conversation
               </button>
-              <Link href="/settings" style={{ textDecoration: "none" }}>
-                <button style={{ ...S.btnSecondary, padding: "6px 12px", fontSize: 12, display: "flex", alignItems: "center", gap: 5 }}>
-                  <Settings size={13} /> Settings
-                </button>
-              </Link>
             </div>
           </div>
         </div>
