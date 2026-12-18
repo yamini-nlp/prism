@@ -7,6 +7,7 @@ from core.security import decode_token
 UPLOAD_RATE_LIMIT = "10/minute"
 GENERATE_RATE_LIMIT = "20/minute"
 AUTH_RATE_LIMIT = "5/minute"
+REFRESH_RATE_LIMIT = "120/minute"
 
 
 def get_rate_limit_key(request: Request) -> str:
