@@ -32,7 +32,6 @@ export function pageTitleForPath(pathname: string): string {
   const match = navLinks.find(l => l.href === pathname);
   if (match) return match.label;
   if (pathname === "/") return "Home";
-  if (pathname.startsWith("/paper-summary")) return "Paper Summary";
   if (pathname.startsWith("/login")) return "Log In";
   if (pathname.startsWith("/register")) return "Register";
   return "Prism";
