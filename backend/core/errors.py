@@ -46,26 +46,6 @@ class NotFoundError(AppError):
     code = "not_found"
 
 
-class UnauthorizedError(AppError):
-    status_code = status.HTTP_401_UNAUTHORIZED
-    code = "unauthorized"
-
-
-class ForbiddenError(AppError):
-    status_code = status.HTTP_403_FORBIDDEN
-    code = "forbidden"
-
-
-class ConflictError(AppError):
-    status_code = status.HTTP_409_CONFLICT
-    code = "conflict"
-
-
-class RateLimitError(AppError):
-    status_code = status.HTTP_429_TOO_MANY_REQUESTS
-    code = "rate_limited"
-
-
 def _get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", "unknown")
 
