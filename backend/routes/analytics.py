@@ -9,6 +9,16 @@ from core.metrics import get_metrics, get_route_metrics
 router = APIRouter()
 
 
+def _average_by_date(rows):
+    buckets: dict[str, list[float]] = {}
+    for ts, score in rows:
+        buckets.setdefault(ts.date().isoformat(), []).append(float(score))
+    return [
+        {"date": date, "count": len(scores), "average_score": round(sum(scores) / len(scores), 1)}
+        for date, scores in sorted(buckets.items())
+    ]
+
+
 def _bucket_by_date(timestamps):
     buckets: dict[str, int] = {}
     for ts in timestamps:
@@ -45,9 +55,11 @@ async def get_analytics_summary(current_user: User = Depends(get_current_user), 
             .where(Verification.session_id == session_id)
         )
     ).one()
-    verification_timestamps = (
-        await db.execute(select(Verification.created_at).where(Verification.session_id == session_id))
-    ).scalars().all()
+    verification_rows = (
+        await db.execute(
+            select(Verification.created_at, Verification.grounding_score).where(Verification.session_id == session_id)
+        )
+    ).all()
 
     active_jobs_count = (
         await db.execute(
@@ -84,7 +96,7 @@ async def get_analytics_summary(current_user: User = Depends(get_current_user), 
         "verifications": {
             "total": verification_stats[0] or 0,
             "average_grounding_score": round(float(verification_stats[1]), 1) if verification_stats[1] is not None else None,
-            "over_time": _bucket_by_date(verification_timestamps),
+            "over_time": _average_by_date(verification_rows),
         },
         "active_jobs": active_jobs_count,
         "requests": {
