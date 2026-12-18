@@ -1,7 +1,5 @@
 import { create } from "zustand";
 
-export type ThemeMode = "light" | "dark";
-
 interface UIState {
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (value: boolean) => void;
@@ -9,12 +7,6 @@ interface UIState {
 
   mobileDrawerOpen: boolean;
   setMobileDrawerOpen: (value: boolean) => void;
-
-  activeDocumentId: string | null;
-  setActiveDocumentId: (id: string | null) => void;
-
-  theme: ThemeMode;
-  setTheme: (theme: ThemeMode) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -24,10 +16,4 @@ export const useUIStore = create<UIState>((set) => ({
 
   mobileDrawerOpen: false,
   setMobileDrawerOpen: (value) => set({ mobileDrawerOpen: value }),
-
-  activeDocumentId: null,
-  setActiveDocumentId: (id) => set({ activeDocumentId: id }),
-
-  theme: "light",
-  setTheme: (theme) => set({ theme }),
 }));
