@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -83,8 +83,6 @@ function readGenerations(): GenerationRecord[] {
       if (!raw) continue;
       parsed = JSON.parse(raw);
     } catch {
-      // Skip a corrupted entry for one document-set key rather than
-      // failing the whole page — other conversations may still be valid.
       continue;
     }
     if (!Array.isArray(parsed)) continue;
@@ -110,7 +108,6 @@ function readGenerations(): GenerationRecord[] {
     }
   }
 
-  // Most recent generation first, across all merged document-set keys.
   records.sort((a, b) => (tsFromId(b.id) ?? 0) - (tsFromId(a.id) ?? 0));
   return records;
 }
@@ -142,6 +139,8 @@ export default function SourceTracePage() {
   const [selectedId, setSelectedId] = useState<string>("");
   const [selectedChunkId, setSelectedChunkId] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState("");
+  const pendingChunkRef = useRef<string | null>(null);
+  const linkHandledRef = useRef(false);
 
   const load = useCallback(() => {
     setPhase("loading");
@@ -153,7 +152,24 @@ export default function SourceTracePage() {
         if (records.length === 0) {
           setPhase("empty");
         } else {
-          setSelectedId(prev => (records.some(r => r.id === prev) ? prev : records[0].id));
+          let linked: GenerationRecord | undefined;
+          let linkedChunk: string | null = null;
+          if (!linkHandledRef.current) {
+            linkHandledRef.current = true;
+            const params = new URLSearchParams(window.location.search);
+            const citationId = params.get("citation");
+            const source = params.get("source");
+            if (citationId) {
+              linked = records.find(r => r.citations.some(c => c.id === citationId && (!source || c.source === source)));
+              linkedChunk = linked ? citationId : null;
+            }
+          }
+          if (linked) {
+            pendingChunkRef.current = linkedChunk;
+            setSelectedId(linked.id);
+          } else {
+            setSelectedId(prev => (records.some(r => r.id === prev) ? prev : records[0].id));
+          }
           setPhase("ready");
         }
       } catch (e: any) {
@@ -174,6 +190,12 @@ export default function SourceTracePage() {
 
   useEffect(() => {
     if (results.length > 0) {
+      const pending = pendingChunkRef.current;
+      pendingChunkRef.current = null;
+      if (pending && results.some(r => r.id === pending)) {
+        setSelectedChunkId(pending);
+        return;
+      }
       setSelectedChunkId(prev => (results.some(r => r.id === prev) ? prev : results[0].id));
     } else {
       setSelectedChunkId("");
