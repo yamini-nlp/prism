@@ -1,9 +1,11 @@
+
 import asyncio
 import json
 import logging
+import re
 from typing import cast, Iterable
 from core.embedder import hybrid_search
-from core.verifier import split_into_claims, verify_claims
+from core.verifier import split_into_claims, verify_claims, summarize_grounding, is_abstention
 from core.db import AsyncSessionLocal, ensure_session
 from core.models import Generation, Verification
 from core.config import settings
@@ -28,8 +30,9 @@ Rules:
 - Always be precise and academic in tone.
 - Do not hallucinate facts, numbers, or claims not present in the context.
 - Structure your answer clearly with numbered points when listing multiple findings.
-- Do not use markdown asterisks for bold — write plainly and clearly instead.
+- Do not use markdown asterisks for bold — write plainly and clearly.
 - Every context chunk you are given is labeled with a source number, e.g. "[Source 2: ...]". Whenever you state a fact drawn from a specific source, immediately append a bracketed citation marker with that source number, e.g. [2]. Use multiple markers back to back like [1][3] when a statement draws on more than one source.
+- Write citation markers with plain ASCII square brackets only.
 - Only use marker numbers that correspond to a source actually provided in the context. Never invent a marker number beyond the number of sources given.
 """
 
@@ -52,8 +55,8 @@ def build_context(chunks: list[dict]) -> str:
 def compute_confidence(chunks: list[dict]) -> float:
     if not chunks:
         return 0.0
-    avg_score = sum(c["score"] for c in chunks) / len(chunks)
-    return round(min(avg_score * 100, 100), 1)
+    best_score = max(c["score"] for c in chunks)
+    return round(max(0.0, min(best_score * 100, 100)), 1)
 
 
 def build_citations(chunks: list[dict]) -> list[dict]:
@@ -83,6 +86,20 @@ def _dedupe_chunks(chunks: list[dict]) -> list[dict]:
     return [seen[key] for key in order]
 
 
+_CITATION_VARIANT_RE = re.compile(r"【\s*(?:Source\s*)?(\d+)[^】]*】|\[\s*Source\s+(\d+)[^\]]*\]", re.IGNORECASE)
+
+
+def normalize_citations(answer: str) -> str:
+    return _CITATION_VARIANT_RE.sub(lambda m: f"[{m.group(1) or m.group(2)}]", answer)
+
+
+def _retry_after_seconds(exc: groq.APIStatusError) -> float | None:
+    try:
+        return float(exc.response.headers.get("retry-after"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
@@ -96,10 +113,6 @@ def _error_payload(message: str, code: str) -> dict:
         "grounding": [],
         "error": {"code": code, "message": message},
     }
-
-
-def _debug_detail(exc: Exception) -> str:
-    return f"{type(exc).__name__}: {str(exc)[:400]}"
 
 
 async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = DEFAULT_MODEL):
@@ -119,9 +132,9 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
         yield _sse("error", {"message": message, "code": "retrieval_timeout"})
         yield _sse("done", _error_payload(message, "retrieval_timeout"))
         return
-    except Exception as exc:
+    except Exception:
         logger.exception("hybrid_search failed", extra={"session_id": session_id})
-        message = f"Something went wrong while searching your documents. [{_debug_detail(exc)}]"
+        message = "Something went wrong while searching your documents. Please try again."
         yield _sse("retrieval", {"citations": [], "confidence_score": 0.0})
         yield _sse("error", {"message": message, "code": "retrieval_failed"})
         yield _sse("done", _error_payload(message, "retrieval_failed"))
@@ -169,8 +182,9 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
                 model=model,
                 messages=cast(Iterable[ChatCompletionMessageParam], [{"role": "system", "content": SYSTEM_PROMPT}] + messages),
                 temperature=0.1,
-                max_tokens=1024,
+                max_tokens=2048,
                 stream=True,
+                extra_body={"reasoning_effort": "low"},
             ),
             timeout=FIRST_TOKEN_TIMEOUT_SECONDS,
         )
@@ -191,43 +205,42 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
     except asyncio.TimeoutError:
         logger.error("groq stream timed out", extra={"session_id": session_id})
         message = "The model took too long to respond. Please try again."
+        yield _sse("error", {"message": message, "code": "generation_timeout"})
+        payload = _error_payload(message, "generation_timeout")
         if answer_parts:
-            answer = "".join(answer_parts)
-            yield _sse("done", {
-                "answer": answer,
+            payload.update({
+                "answer": normalize_citations("".join(answer_parts)),
                 "citations": citations,
                 "confidence_score": confidence,
-                "hallucination_flags": [],
-                "grounding": [],
             })
-        else:
-            yield _sse("error", {"message": message, "code": "generation_timeout"})
-            yield _sse("done", _error_payload(message, "generation_timeout"))
+        yield _sse("done", payload)
         return
     except groq.AuthenticationError as exc:
         logger.error(
             "groq authentication failed",
             extra={"session_id": session_id, "status_code": exc.status_code, "body": exc.body},
         )
-        message = f"The model failed to generate a response. [auth {exc.status_code}: {str(exc.body)[:300]}]"
-        yield _sse("error", {"message": message, "code": "generation_failed"})
-        yield _sse("done", _error_payload(message, "generation_failed"))
+        message = "The language model rejected the API key. Check GROQ_API_KEY on the server."
+        yield _sse("error", {"message": message, "code": "generation_auth_failed"})
+        yield _sse("done", _error_payload(message, "generation_auth_failed"))
         return
     except groq.RateLimitError as exc:
         logger.error(
             "groq rate limit exceeded",
             extra={"session_id": session_id, "status_code": exc.status_code, "body": exc.body},
         )
-        message = f"The model is receiving too many requests right now. [{exc.status_code}: {str(exc.body)[:300]}]"
+        message = "The model is receiving too many requests right now. Please wait a moment and try again."
+        payload = _error_payload(message, "generation_rate_limited")
+        payload["error"]["retry_after"] = _retry_after_seconds(exc)
         yield _sse("error", {"message": message, "code": "generation_rate_limited"})
-        yield _sse("done", _error_payload(message, "generation_rate_limited"))
+        yield _sse("done", payload)
         return
     except groq.NotFoundError as exc:
         logger.error(
             "groq model not found",
             extra={"session_id": session_id, "model": model, "status_code": exc.status_code, "body": exc.body},
         )
-        message = f"The model failed to generate a response. [model={model} {exc.status_code}: {str(exc.body)[:300]}]"
+        message = "The model failed to generate a response. Please try again."
         yield _sse("error", {"message": message, "code": "generation_failed"})
         yield _sse("done", _error_payload(message, "generation_failed"))
         return
@@ -236,7 +249,7 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
             "groq api returned an error status",
             extra={"session_id": session_id, "status_code": exc.status_code, "body": exc.body},
         )
-        message = f"The model failed to generate a response. [{exc.status_code}: {str(exc.body)[:300]}]"
+        message = "The model failed to generate a response. Please try again."
         yield _sse("error", {"message": message, "code": "generation_failed"})
         yield _sse("done", _error_payload(message, "generation_failed"))
         return
@@ -245,18 +258,27 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
             "could not reach groq api",
             extra={"session_id": session_id, "error": str(exc)},
         )
-        message = f"The model failed to generate a response. [connection: {str(exc)[:300]}]"
+        message = "The model failed to generate a response. Please try again."
         yield _sse("error", {"message": message, "code": "generation_failed"})
         yield _sse("done", _error_payload(message, "generation_failed"))
         return
-    except Exception as exc:
+    except Exception:
         logger.exception("groq generation failed", extra={"session_id": session_id})
-        message = f"The model failed to generate a response. [{_debug_detail(exc)}]"
+        message = "The model failed to generate a response. Please try again."
         yield _sse("error", {"message": message, "code": "generation_failed"})
         yield _sse("done", _error_payload(message, "generation_failed"))
         return
 
-    answer = "".join(answer_parts)
+    answer = normalize_citations("".join(answer_parts)).strip()
+    if not answer:
+        message = "The model returned an empty response. Please try again."
+        yield _sse("error", {"message": message, "code": "generation_empty"})
+        yield _sse("done", _error_payload(message, "generation_empty"))
+        return
+
+    abstained = is_abstention(answer)
+    if abstained:
+        confidence = 0.0
 
     try:
         claims = split_into_claims(answer)
@@ -269,12 +291,7 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
         grounding = []
 
     hallucination_flags = [g["claim"] for g in grounding if g["label"] == "unsupported"]
-
-    supported_count = sum(1 for g in grounding if g["label"] == "supported")
-    uncertain_count = sum(1 for g in grounding if g["label"] == "uncertain")
-    total_claims = len(grounding)
-    unsupported_count = total_claims - supported_count - uncertain_count
-    grounding_score = round(supported_count / total_claims * 100, 1) if total_claims > 0 else 0.0
+    stats = summarize_grounding(grounding)
 
     try:
         async with AsyncSessionLocal() as db:
@@ -290,16 +307,17 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
             )
             db.add(generation)
             await db.flush()
-            db.add(Verification(
-                generation_id=generation.id,
-                session_id=session_id,
-                answer=answer,
-                claims=grounding,
-                total_claims=total_claims,
-                supported_count=supported_count,
-                unsupported_count=unsupported_count,
-                grounding_score=grounding_score,
-            ))
+            if grounding:
+                db.add(Verification(
+                    generation_id=generation.id,
+                    session_id=session_id,
+                    answer=answer,
+                    claims=grounding,
+                    total_claims=stats["total_claims"],
+                    supported_count=stats["supported_count"],
+                    unsupported_count=stats["unsupported_count"],
+                    grounding_score=stats["grounding_score"],
+                ))
             await db.commit()
     except Exception:
         logger.exception("failed to persist generation/verification", extra={"session_id": session_id})
@@ -310,4 +328,5 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
         "confidence_score": confidence,
         "hallucination_flags": hallucination_flags,
         "grounding": grounding,
+        "abstained": abstained,
     })
