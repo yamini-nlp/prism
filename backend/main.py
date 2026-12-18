@@ -2,6 +2,7 @@ import time
 import uuid
 import re
 import asyncio
+import contextlib
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -17,8 +18,8 @@ from core.embedder import warm_models
 from core.auth import get_current_user, get_session_id
 from core.models import User
 from core.limiter import limiter
-from core.jobs import get_job, cancel_job, create_job, job_belongs_to_session, set_job_stage, set_job_result, set_job_error
-from core.db import get_db, AsyncSessionLocal
+from core.jobs import get_job, cancel_job, create_job, job_belongs_to_session
+from core.db import get_db
 from core.config import settings
 from core.security import decode_token
 from core.logging_config import setup_logging, log_request
@@ -130,12 +131,14 @@ class CoreMiddleware:
                 pass
 
         start = time.perf_counter()
-        status_holder = {"status_code": 500, "started": False}
+        status_holder = {"status_code": 500, "started": False, "finished_at": None}
+        response_started = asyncio.Event()
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 status_holder["status_code"] = message["status"]
                 status_holder["started"] = True
+                response_started.set()
                 extra_headers = [
                     (b"strict-transport-security", b"max-age=63072000; includeSubDomains; preload"),
                     (b"x-content-type-options", b"nosniff"),
@@ -147,26 +150,41 @@ class CoreMiddleware:
                 ]
                 message = {**message, "headers": list(message.get("headers", [])) + extra_headers}
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                status_holder["finished_at"] = time.perf_counter()
 
-        async def run_app():
-            await self.app(scope, receive, send_wrapper)
-
+        app_task = None
         try:
             if is_streaming_route:
-                await run_app()
+                await self.app(scope, receive, send_wrapper)
             else:
-                await asyncio.wait_for(run_app(), timeout=self.timeout_seconds)
-        except asyncio.TimeoutError:
-            if not status_holder["started"]:
-                response = _safe_error_response(Request(scope), 504, "request_timeout", "The request timed out.")
-                await response(scope, receive, send)
+                app_task = asyncio.create_task(self.app(scope, receive, send_wrapper))
+                started_task = asyncio.create_task(response_started.wait())
+                try:
+                    done, _ = await asyncio.wait(
+                        {app_task, started_task}, timeout=self.timeout_seconds, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    started_task.cancel()
+                if not done:
+                    app_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await app_task
+                    if not status_holder["started"]:
+                        response = _safe_error_response(Request(scope), 504, "request_timeout", "The request timed out.")
+                        await response(scope, receive, send_wrapper)
+                else:
+                    await app_task
         except Exception:
             logger.exception("unhandled exception in CoreMiddleware")
             if not status_holder["started"]:
                 response = _safe_error_response(Request(scope), 500, "internal_error", "An unexpected error occurred.")
-                await response(scope, receive, send)
+                await response(scope, receive, send_wrapper)
         finally:
-            latency_ms = round((time.perf_counter() - start) * 1000, 2)
+            if app_task is not None and not app_task.done():
+                app_task.cancel()
+            finished_at = status_holder["finished_at"] or time.perf_counter()
+            latency_ms = round((finished_at - start) * 1000, 2)
             route = path
             session_id = headers.get(b"x-session-id")
             session_id = session_id.decode("latin-1") if session_id else None
@@ -382,37 +400,44 @@ def metrics():
     "/eval-report",
     tags=["operational"],
     summary="Evaluation report",
-    description="Return the most recently generated offline evaluation report, if one exists.",
+    description="Return the most recent completed evaluation run.",
 )
-def get_eval_report():
-    report_path = Path(__file__).resolve().parent / "eval" / "report.md"
-    if not report_path.exists():
-        raise NotFoundError(
-            "Evaluation report not found. Run backend/eval/evaluate.py to generate one.",
-        )
-    content = report_path.read_text(encoding="utf-8")
-    generated_at = datetime.fromtimestamp(report_path.stat().st_mtime).isoformat()
-    return {"content": content, "generated_at": generated_at}
+async def get_eval_report(db: AsyncSession = Depends(get_db)):
+    report = await eval_module.latest_eval_report(db)
+    if report is None:
+        raise NotFoundError("No evaluation has completed yet. Run one from the Evaluation page.")
+    return report
 
 
-async def _run_eval_job(job_id: str) -> None:
-    async with AsyncSessionLocal() as db:
-        try:
-            await set_job_stage(db, job_id, "chunking")
-            result = await eval_module.run_evaluation(print_progress=False)
-            await set_job_result(db, job_id, result)
-        except Exception as e:
-            await set_job_error(db, job_id, str(e))
+@app.get(
+    "/eval-report/status",
+    tags=["operational"],
+    summary="Latest evaluation run status",
+    description="Return the status and progress of the most recent evaluation run.",
+)
+async def get_eval_status(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    job = await eval_module.latest_eval_job(db)
+    if job is None:
+        return {"job": None}
+    progress = (job.result or {}).get("progress") if job.status in eval_module.ACTIVE_STATUSES else None
+    return {"job": {"job_id": str(job.id), "status": job.status, "error": job.error, "progress": progress}}
+
+
+_eval_start_lock = asyncio.Lock()
 
 
 @app.post(
     "/eval-report/run",
     tags=["operational"],
     status_code=202,
-    summary="Re-run the evaluation harness",
-    description="Trigger backend/eval/evaluate.py as a background job against the sample dataset and return a job id compatible with the standard job-status polling endpoint.",
+    summary="Run the evaluation harness",
+    description="Start the evaluation as a background job, or return the job that is already running.",
 )
 async def run_eval_report(background_tasks: BackgroundTasks, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    job_id = await create_job(db, session_id=None)
-    background_tasks.add_task(_run_eval_job, job_id)
+    async with _eval_start_lock:
+        job = await eval_module.latest_eval_job(db)
+        if job is not None and job.status in eval_module.ACTIVE_STATUSES:
+            return {"job_id": str(job.id)}
+        job_id = await create_job(db, session_id=None)
+    background_tasks.add_task(eval_module.run_eval_job, job_id)
     return {"job_id": job_id}
