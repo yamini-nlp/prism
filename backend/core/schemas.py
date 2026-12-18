@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class JobAcceptedResponse(BaseModel):
@@ -42,8 +42,9 @@ class GenerateRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
     query: str
-    top_k: int = 5
+    top_k: int = Field(default=5, ge=1, le=20)
     model: str = "openai/gpt-oss-120b"
+    regenerate: bool = False
 
 
 class SummaryRequest(BaseModel):
