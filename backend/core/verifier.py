@@ -1,137 +1,150 @@
+
 import re
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
-_WORD_RE = re.compile(r"[A-Za-z0-9]+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?&lt;=[.!?])\s+")
+_WORD_RE = re.compile(r"[a-z0-9]+")
 _LIST_MARKER_RE = re.compile(r"(?m)^[ \t]*(?:\d{1,3}[.)]|[-*•])[ \t]+")
-_HAS_CONTENT_RE = re.compile(r"[A-Za-z]{2,}")
+_HAS_CONTENT_RE = re.compile(r"[A-Za-z]{2,}|\d{2,}")
+_CITATION_RE = re.compile(r"\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\]")
+_THOUSANDS_RE = re.compile(r"(?&lt;=\d),(?=\d{3}(?!\d))")
+_ABSTENTION_RE = re.compile(
+    r"(?:\b(?:context|documents?|sources?|passages?|provided (?:text|information|material))\b[^.!?]{0,60}?"
+    r"\b(?:does not|do not|doesn't|don't|did not|cannot|can't)\b[^.!?]{0,20}?"
+    r"\b(?:contain|provide|mention|include|specify|state|say|discuss|address|describe|indicate|give|offer)\w*)"
+    r"|(?:\b(?:not|no) (?:enough|sufficient) information\b)"
+    r"|(?:\bno (?:information|mention|data|details?)\b[^.!?]{0,60}?\b(?:context|documents?|sources?|provided)\b)"
+    r"|(?:\b(?:cannot|can't|unable to) (?:be )?(?:determined?|answer(?:ed)?)\b)"
+    r"|(?:\bnot (?:mentioned|specified|stated|provided|discussed|included|given|available) in (?:the )?(?:provided )?"
+    r"(?:context|documents?|sources?|text|passages?)\b)"
+    r"|(?:\bno relevant documents found\b)",
+    re.IGNORECASE,
+)
+_CONTRAST_RE = re.compile(r"\b(?:but|however|although|though|whereas)\b", re.IGNORECASE)
 
-SUPPORTED_THRESHOLD = 0.5
-UNCERTAIN_THRESHOLD = 0.25
+_STOPWORDS = frozenset(
+    "a an and are as at be been being but by can could did do does for from had has have he her his how i if in "
+    "into is it its may might more most no not of on or our she should so some such than that the their them "
+    "then there these they this those through to was we were what when where which while who whom why will with "
+    "within would you your also about after all any because before between both each few other over same only "
+    "very based according context source document".split()
+)
 
-
-def split_into_claims(answer: str) -> list[str]:
-    text = (answer or "").strip()
-    if not text:
-        return []
-    # Strip leading list/number markers ("1. ", "2) ", "- ", "• ") at the
-    # start of a line before sentence-splitting. Otherwise the sentence
-    # splitter treats "1." itself as a sentence-ending token (period
-    # followed by whitespace) and emits a bogus standalone claim like "1."
-    # with no real content, which then shows up as an empty, 0%-confidence
-    # "unsupported" claim in the UI.
-    text = _LIST_MARKER_RE.sub("", text)
-    raw_sentences = _SENTENCE_SPLIT_RE.split(text)
-    claims = []
-    for sentence in raw_sentences:
-        sentence = sentence.strip()
-        if not sentence:
-            continue
-        # Safety net: drop any leftover fragment that carries no real
-        # alphabetic content (stray numbering, bullets, punctuation-only
-        # remnants) so we never surface an empty claim to the client.
-        if not _HAS_CONTENT_RE.search(sentence):
-            continue
-        claims.append(sentence)
-    return claims
+SUPPORTED_THRESHOLD = 0.6
+UNCERTAIN_THRESHOLD = 0.35
 
 
-def _tokenize(text: str) -> set[str]:
-    return {w.lower() for w in _WORD_RE.findall(text)}
+def strip_citations(text: str) -&gt; str:
+    return _CITATION_RE.sub("", text or "")
 
 
-def _split_sentences(text: str) -> list[str]:
+def _is_abstention_sentence(sentence: str) -&gt; bool:
+    return bool(_ABSTENTION_RE.search(sentence)) and not _CONTRAST_RE.search(sentence)
+
+
+def _split_sentences(text: str) -&gt; list[str]:
     raw = _SENTENCE_SPLIT_RE.split((text or "").strip())
     return [s.strip() for s in raw if s.strip()]
 
 
-def _significant_tokens(claim_tokens: set[str]) -> set[str]:
-    significant = {t for t in claim_tokens if len(t) > 3}
-    return significant if significant else claim_tokens
+def _content_sentences(answer: str) -&gt; list[str]:
+    text = _LIST_MARKER_RE.sub("", strip_citations(answer).strip())
+    sentences: list[str] = []
+    for line in text.split("\n"):
+        sentences.extend(s for s in _split_sentences(line) if _HAS_CONTENT_RE.search(s))
+    return sentences
 
 
-def _best_match(claim: str, context_chunks: list[str]) -> tuple[int, float]:
-    claim_tokens = _tokenize(claim)
-    significant_tokens = _significant_tokens(claim_tokens)
-    if not significant_tokens:
-        return -1, 0.0
+def is_abstention(answer: str) -&gt; bool:
+    sentences = _content_sentences(answer)
+    return bool(sentences) and _is_abstention_sentence(sentences[0]) and all(
+        _is_abstention_sentence(s) for s in sentences[:2]
+    )
 
+
+def split_into_claims(answer: str) -&gt; list[str]:
+    return [s for s in _content_sentences(answer) if not _is_abstention_sentence(s)]
+
+
+def _stem(token: str) -&gt; str:
+    if len(token) &gt; 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
+def _tokenize(text: str) -&gt; set[str]:
+    normalized = _THOUSANDS_RE.sub("", (text or "").lower())
+    return {_stem(w) for w in _WORD_RE.findall(normalized) if w not in _STOPWORDS}
+
+
+def _numbers(tokens: set[str]) -&gt; set[str]:
+    return {t for t in tokens if t.isdigit()}
+
+
+def _score(claim_tokens: set[str], chunk_tokens: set[str]) -&gt; float:
+    if not claim_tokens:
+        return 0.0
+    ratio = len(claim_tokens &amp; chunk_tokens) / len(claim_tokens)
+    if _numbers(claim_tokens) - chunk_tokens:
+        ratio = min(ratio, UNCERTAIN_THRESHOLD - 0.01)
+    return ratio
+
+
+def _best_match(claim_tokens: set[str], context_chunks: list[str]) -&gt; tuple[int, float]:
     best_index = -1
     best_ratio = 0.0
     for i, chunk in enumerate(context_chunks):
-        chunk_tokens = _tokenize(chunk)
-        overlap = significant_tokens & chunk_tokens
-        ratio = len(overlap) / len(significant_tokens)
-        if ratio > best_ratio:
+        ratio = _score(claim_tokens, _tokenize(chunk))
+        if ratio &gt; best_ratio:
             best_ratio = ratio
             best_index = i
     return best_index, best_ratio
 
 
-def _extract_evidence_span(claim: str, chunk_text: str) -> str | None:
-    claim_tokens = _tokenize(claim)
-    significant_tokens = _significant_tokens(claim_tokens)
-    if not significant_tokens:
-        return None
-
+def _extract_evidence_span(claim_tokens: set[str], chunk_text: str) -&gt; str | None:
     sentences = _split_sentences(chunk_text)
     if not sentences:
-        trimmed = chunk_text.strip()
-        if not trimmed:
-            return None
-        return trimmed[:240] + ("..." if len(trimmed) > 240 else "")
-
-    best_sentence = None
-    best_overlap = -1
-    for sentence in sentences:
-        sentence_tokens = _tokenize(sentence)
-        overlap = len(significant_tokens & sentence_tokens)
-        if overlap > best_overlap:
-            best_overlap = overlap
-            best_sentence = sentence
-
-    if not best_sentence:
         return None
-    if len(best_sentence) > 240:
+    best_sentence = max(sentences, key=lambda s: len(claim_tokens &amp; _tokenize(s)))
+    if len(best_sentence) &gt; 240:
         return best_sentence[:240].strip() + "..."
     return best_sentence
 
 
-def _is_supported(claim: str, context_chunks: list[str]) -> bool:
-    _, ratio = _best_match(claim, context_chunks)
-    return ratio >= SUPPORTED_THRESHOLD
-
-
-def verify_claims(claims: list[str], context_chunks: list[str]) -> list[dict]:
+def verify_claims(claims: list[str], context_chunks: list[str]) -&gt; list[dict]:
     results = []
     for claim in claims:
-        if not context_chunks:
-            results.append({
-                "claim": claim,
-                "label": "unsupported",
-                "confidence": 0.0,
-                "supporting_chunk": None,
-                "source_chunk_index": None,
-            })
-            continue
+        claim_tokens = _tokenize(strip_citations(claim))
+        best_index, ratio = _best_match(claim_tokens, context_chunks)
 
-        best_index, ratio = _best_match(claim, context_chunks)
-
-        if ratio >= SUPPORTED_THRESHOLD:
+        if ratio &gt;= SUPPORTED_THRESHOLD:
             label = "supported"
-        elif ratio >= UNCERTAIN_THRESHOLD:
+        elif ratio &gt;= UNCERTAIN_THRESHOLD:
             label = "uncertain"
         else:
             label = "unsupported"
 
         evidence = None
-        if best_index >= 0 and label in ("supported", "uncertain"):
-            evidence = _extract_evidence_span(claim, context_chunks[best_index])
+        if best_index &gt;= 0 and label != "unsupported":
+            evidence = _extract_evidence_span(claim_tokens, context_chunks[best_index])
 
         results.append({
             "claim": claim,
             "label": label,
             "confidence": round(min(ratio, 1.0) * 100, 1),
             "supporting_chunk": evidence,
-            "source_chunk_index": best_index if best_index >= 0 else None,
+            "source_chunk_index": best_index if best_index &gt;= 0 and label != "unsupported" else None,
         })
     return results
+
+
+def summarize_grounding(results: list[dict]) -&gt; dict:
+    total = len(results)
+    supported = sum(1 for r in results if r["label"] == "supported")
+    uncertain = sum(1 for r in results if r["label"] == "uncertain")
+    return {
+        "total_claims": total,
+        "supported_count": supported,
+        "uncertain_count": uncertain,
+        "unsupported_count": total - supported - uncertain,
+        "grounding_score": round(supported / total * 100, 1) if total else 0.0,
+    }
