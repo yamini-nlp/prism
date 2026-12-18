@@ -19,7 +19,6 @@ class Settings(BaseSettings):
 
     environment: str = Field(default="development", alias="ENVIRONMENT")
     groq_api_key: Optional[str] = Field(default=None, alias="GROQ_API_KEY")
-    app_api_key: Optional[str] = Field(default=None, alias="APP_API_KEY")
     allowed_origins: str = Field(default=_DEFAULT_ALLOWED_ORIGINS, alias="ALLOWED_ORIGINS")
     database_url: str = Field(
         default="postgresql+asyncpg://prism:prism@localhost:5432/prism",
