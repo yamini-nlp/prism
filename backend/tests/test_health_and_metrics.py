@@ -1,3 +1,9 @@
+from sqlalchemy import delete
+
+from core.jobs import create_job, set_job_result
+from core.models import Job
+
+
 async def test_health_check_returns_ok(client):
     response = await client.get("/health")
     assert response.status_code == 200
@@ -21,7 +27,9 @@ async def test_metrics_endpoint_reflects_recorded_requests(client):
     assert "prism_requests_in_total" in response.text
 
 
-async def test_eval_report_not_found_when_absent(client):
+async def test_eval_report_not_found_when_absent(client, db_session):
+    await db_session.execute(delete(Job).where(Job.session_id.is_(None)))
+    await db_session.commit()
     response = await client.get("/eval-report")
     assert response.status_code == 404
     data = response.json()
@@ -29,18 +37,11 @@ async def test_eval_report_not_found_when_absent(client):
     assert "request_id" in data["error"]
 
 
-async def test_eval_report_returns_content_when_present(client, tmp_path, monkeypatch):
-    eval_dir = tmp_path / "eval"
-    eval_dir.mkdir()
-    report_file = eval_dir / "report.md"
-    report_file.write_text("# Test Report\nAll checks passed.")
-
-    import main as main_module
-    fake_main_file = tmp_path / "main.py"
-    monkeypatch.setattr(main_module, "__file__", str(fake_main_file))
-
+async def test_eval_report_returns_latest_completed_run(client, db_session):
+    job_id = await create_job(db_session, session_id=None)
+    await set_job_result(db_session, job_id, {"content": "# Test Report", "metrics": {}, "cases": [], "generated_at": "2026-01-01T00:00:00+00:00"})
     response = await client.get("/eval-report")
     assert response.status_code == 200
-    data = response.json()
-    assert "Test Report" in data["content"]
-    assert "generated_at" in data
+    assert response.json()["content"] == "# Test Report"
+    await db_session.execute(delete(Job).where(Job.session_id.is_(None)))
+    await db_session.commit()
