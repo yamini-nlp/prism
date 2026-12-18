@@ -25,6 +25,31 @@ SUMMARY_PROMPT = """You are a research summarization assistant. Given the text o
 
 Respond ONLY with valid JSON. No preamble, no markdown fences."""
 
+def _as_text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return " ".join(str(v) for v in value)
+    return "" if value is None else str(value)
+
+
+def parse_summary(raw: str) -> schemas.SummaryResult:
+    try:
+        data = json.loads(raw.replace("```json", "").replace("```", "").strip())
+        if not isinstance(data, dict):
+            raise ValueError("summary is not an object")
+    except ValueError:
+        data = {"tldr": "Summary could not be parsed. Please review manually.", "methodology": raw[:300]}
+    concepts = data.get("key_concepts")
+    return schemas.SummaryResult(
+        tldr=_as_text(data.get("tldr")),
+        key_concepts=[str(c) for c in concepts] if isinstance(concepts, list) else [],
+        methodology=_as_text(data.get("methodology")),
+        results=_as_text(data.get("results")),
+        limitations=_as_text(data.get("limitations")),
+    )
+
+
 @router.post(
     "/",
     response_model=schemas.SummaryResponse,
@@ -46,16 +71,10 @@ async def summarize(request: Request, body: schemas.SummaryRequest, current_user
                 {"role": "user", "content": f"Document: {body.source}\n\nText:\n{truncated}"},
             ],
             temperature=0.2,
-            max_tokens=800,
+            max_tokens=2048,
+            extra_body={"reasoning_effort": "low"},
         )
     except Exception as exc:
-        # Without this, a Groq-side failure (bad/expired key, decommissioned
-        # model, rate limit, network blip) raises past this function
-        # uncaught. FastAPI's generic exception handler still returns a
-        # JSON 500, but browsers report a response that errors out before
-        # CORS headers are visible to JS as an opaque "CORS policy" /
-        # net::ERR_FAILED failure, which is misleading. Converting it into
-        # an AppError keeps it inside the normal, CORS-safe error envelope.
         logger.exception("groq summarization request failed")
         raise AppError(
             "Failed to generate a summary right now. Please try again in a moment.",
@@ -64,20 +83,7 @@ async def summarize(request: Request, body: schemas.SummaryRequest, current_user
         ) from exc
 
     content = response.choices[0].message.content
-    if content is None:
-        raise ValidationAppError("Summarization model returned an empty response.")
-    raw = content.strip()
+    if not content or not content.strip():
+        raise AppError("The summarization model returned an empty response.", code="summary_generation_failed", status_code=502)
 
-    try:
-        cleaned = raw.replace("```json", "").replace("```", "").strip()
-        summary = json.loads(cleaned)
-    except Exception:
-        summary = {
-            "tldr": "Summary could not be parsed. Please review manually.",
-            "key_concepts": [],
-            "methodology": raw[:300],
-            "results": "",
-            "limitations": "",
-        }
-
-    return schemas.SummaryResponse(source=body.source, summary=schemas.SummaryResult(**summary))
+    return schemas.SummaryResponse(source=body.source, summary=parse_summary(content.strip()))
