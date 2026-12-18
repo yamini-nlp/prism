@@ -11,14 +11,12 @@ import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
 
 os.environ.setdefault("ENVIRONMENT", "development")
-os.environ.setdefault("APP_API_KEY", "test-api-key")
 os.environ.setdefault("GROQ_API_KEY", "test-groq-key")
 os.environ.setdefault("JWT_SECRET_KEY", "test-jwt-secret-key-for-ci-only")
 os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost:3000")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://prism:prism@localhost:5432/prism_test")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/1")
 os.environ.setdefault("OTEL_TRACES_ENABLED", "false")
-os.environ.setdefault("DATA_DIR", str(Path(__file__).resolve().parent / "test_data"))
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
