@@ -42,9 +42,9 @@ export async function mockAnalyticsSummary(page: Page) {
 export async function mockEvalReport(page: Page) {
   await page.route(`${API_BASE_URL}/eval-report`, async (route) => {
     await route.fulfill({
-      status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ content: "", generated_at: new Date().toISOString() }),
+      status: 404,
+      body: JSON.stringify({ error: { code: "not_found", message: "No evaluation has completed yet." } }),
     });
   });
 }
