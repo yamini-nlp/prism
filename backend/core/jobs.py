@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -6,7 +7,6 @@ from core.models import Job
 from core.db import ensure_session
 
 TERMINAL_STATUSES = {"complete", "failed", "cancelled"}
-STAGES = ["uploading", "parsing", "chunking", "embedding", "ready"]
 
 
 async def create_job(db: AsyncSession, session_id: str = None) -> str:
@@ -27,6 +27,20 @@ async def set_job_stage(db: AsyncSession, job_id: str, stage: str) -> None:
     if job is not None and job.status not in TERMINAL_STATUSES:
         job.stage = stage
         job.status = "processing"
+        await db.commit()
+
+
+async def set_job_progress(db: AsyncSession, job_id: str, stage: str, result: dict) -> None:
+    try:
+        job_uuid = uuid.UUID(job_id)
+    except ValueError:
+        return
+    job = await db.get(Job, job_uuid, populate_existing=True)
+    if job is not None and job.status not in TERMINAL_STATUSES:
+        job.status = "processing"
+        job.stage = stage
+        job.result = result
+        job.updated_at = datetime.now(timezone.utc)
         await db.commit()
 
 
