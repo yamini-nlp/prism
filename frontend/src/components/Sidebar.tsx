@@ -8,6 +8,7 @@ import { ChevronsLeft, ChevronsRight, LogOut } from "lucide-react";
 import { bootstrapSession, getCurrentUser, logout, type CurrentUser } from "@/lib/auth";
 import { isNoChromeRoute, navLinks } from "@/lib/navigation";
 import { useUIStore } from "@/lib/store";
+import { loadDisplayName } from "@/lib/preferences";
 
 export default function Sidebar() {
   const pathname = usePathname();
@@ -30,6 +31,9 @@ export default function Sidebar() {
     setUser(null);
     router.push("/login");
   }
+
+  const displayName = user ? loadDisplayName(user.id) : "";
+  const shownName = displayName || user?.email || "";
 
   if (isNoChromeRoute(pathname || "/")) return null;
 
@@ -143,10 +147,10 @@ export default function Sidebar() {
           <div className="flex items-center justify-between gap-3 rounded-xl py-2.5" style={{ paddingLeft: 12, paddingRight: 12 }}>
             <div className="flex min-w-0 items-center gap-3">
               <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white/15 text-[12.5px] font-semibold text-white">
-                {user.email.charAt(0).toUpperCase()}
+                {shownName.charAt(0).toUpperCase()}
               </div>
               <div className="min-w-0 truncate text-[13px] font-medium text-white/95">
-                {user.email}
+                {shownName}
               </div>
             </div>
             <button
