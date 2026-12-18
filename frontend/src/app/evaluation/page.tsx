@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -8,46 +8,16 @@ import type { Components } from "react-markdown";
 import { useQueryClient } from "@tanstack/react-query";
 import { S, C } from "@/lib/styles";
 import Skeleton from "@/components/ui/Skeleton";
-import { ApiError } from "@/lib/api";
-import { evalReportQueryKey, useEvalReport, useRunEvalReport } from "@/lib/queries/generations";
-import { useJob } from "@/lib/queries/jobs";
+import { ApiError, type EvalRatio } from "@/lib/api";
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
+import { evalReportQueryKey, evalStatusQueryKey, useEvalReport, useEvalStatus, useRunEvalReport } from "@/lib/queries/generations";
 import { toast } from "@/lib/toast";
+import { getCurrentUser } from "@/lib/auth";
+import { loadNotificationPrefs } from "@/lib/preferences";
 import {
   RefreshCw, Target, CheckCircle2, Hash, TrendingUp,
-  PlayCircle, Loader2, AlertTriangle, RotateCcw,
+  PlayCircle, Loader2, AlertTriangle, RotateCcw, ShieldAlert, Gauge,
 } from "lucide-react";
-
-type ParsedSummary = {
-  questionsEvaluated: string | null;
-  recall: { hits: string; total: string; pct: string; ciLow: string; ciHigh: string } | null;
-  mrr: string | null;
-  groundedness: { supported: string; total: string; pct: string; ciLow: string; ciHigh: string } | null;
-};
-
-function parseSummary(md: string): ParsedSummary {
-  const questionsMatch = md.match(/Questions evaluated:\s*(\d+)/);
-
-  const recallMatch = md.match(
-    /\*\*Recall@5\*\*:\s*(\d+)\/(\d+)\s*=\s*([\d.]+)%\s*\(95% Wilson CI:\s*([\d.]+)%\s*-\s*([\d.]+)%\)/
-  );
-
-  const mrrMatch = md.match(/\*\*Mean Reciprocal Rank \(MRR\)\*\*:\s*([\d.]+)/);
-
-  const groundMatch = md.match(
-    /\*\*Groundedness rate\*\*:\s*(\d+)\/(\d+) claims supported\s*=\s*([\d.]+)%\s*\(95% Wilson CI:\s*([\d.]+)%\s*-\s*([\d.]+)%\)/
-  );
-
-  return {
-    questionsEvaluated: questionsMatch ? questionsMatch[1] : null,
-    recall: recallMatch
-      ? { hits: recallMatch[1], total: recallMatch[2], pct: recallMatch[3], ciLow: recallMatch[4], ciHigh: recallMatch[5] }
-      : null,
-    mrr: mrrMatch ? mrrMatch[1] : null,
-    groundedness: groundMatch
-      ? { supported: groundMatch[1], total: groundMatch[2], pct: groundMatch[3], ciLow: groundMatch[4], ciHigh: groundMatch[5] }
-      : null,
-  };
-}
 
 const markdownComponents: Components = {
   h1: ({ children }) => (
@@ -103,74 +73,97 @@ const markdownComponents: Components = {
   tr: ({ children }) => <tr>{children}</tr>,
 };
 
+function ratioValue(r: EvalRatio | null | undefined) {
+  return r ? `${r.pct}%` : "—";
+}
+
+function ratioSub(r: EvalRatio | null | undefined, unit: string) {
+  return r ? `${r.count}/${r.total} ${unit} · CI ${r.ci_low}%–${r.ci_high}%` : "no data";
+}
+
 export default function EvaluationPage() {
   const queryClient = useQueryClient();
   const { data, isLoading, isRefetching, isError, error, refetch } = useEvalReport();
+  const statusQuery = useEvalStatus();
   const runMutation = useRunEvalReport();
-  const [jobId, setJobId] = useState<string | null>(null);
-  const jobQuery = useJob(jobId, { enabled: jobId !== null });
+  const [startedJobId, setStartedJobId] = useState<string | null>(null);
+  const handledJobRef = useRef<string | null>(null);
 
-  const summary = useMemo(() => (data ? parseSummary(data.content) : null), [data]);
+  const job = statusQuery.data?.job ?? null;
+  const jobActive = job !== null && (job.status === "pending" || job.status === "processing");
+  const isRunning = runMutation.isPending || jobActive;
+  const progress = job?.progress ?? null;
+  const progressPct = progress && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0;
+
+  const metrics = data?.metrics ?? null;
   const loading = isLoading || isRefetching;
   const isNotFound = isError && error instanceof ApiError && error.status === 404;
   const errorMessage = isError && !isNotFound ? (error instanceof Error ? error.message : "The evaluation report could not be loaded.") : null;
-
-  const jobStatus = jobQuery.data?.status ?? null;
-  const isRunning =
-    runMutation.isPending ||
-    (jobId !== null && jobStatus !== "complete" && jobStatus !== "failed" && jobStatus !== "cancelled");
+  const failedJob = job !== null && job.status === "failed" ? job : null;
 
   useEffect(() => {
-    if (!jobId || !jobQuery.data) return;
-    if (jobQuery.data.status === "complete") {
-      toast.success("Evaluation complete", "The report has been regenerated with fresh results.");
+    if (!job || job.job_id !== startedJobId || handledJobRef.current === job.job_id) return;
+    if (job.status === "complete") {
+      handledJobRef.current = job.job_id;
+      if (loadNotificationPrefs(getCurrentUser()?.id).evaluationComplete) {
+        toast.success("Evaluation complete", "The report has been regenerated with fresh results.");
+      }
       queryClient.invalidateQueries({ queryKey: evalReportQueryKey });
-      setJobId(null);
-    } else if (jobQuery.data.status === "failed") {
-      toast.error("Evaluation failed", jobQuery.data.error || "The evaluation run did not complete successfully.");
-      setJobId(null);
-    } else if (jobQuery.data.status === "cancelled") {
+    } else if (job.status === "failed") {
+      handledJobRef.current = job.job_id;
+      toast.error("Evaluation failed", job.error || "The evaluation run did not complete successfully.");
+    } else if (job.status === "cancelled") {
+      handledJobRef.current = job.job_id;
       toast.info("Evaluation cancelled");
-      setJobId(null);
     }
-  }, [jobQuery.data, jobId, queryClient]);
+  }, [job, startedJobId, queryClient]);
+
+  useEffect(() => {
+    if (job && job.status === "complete" && startedJobId === null) {
+      queryClient.invalidateQueries({ queryKey: evalReportQueryKey });
+    }
+  }, [job?.job_id, job?.status]);
 
   async function handleRerun() {
     try {
       const res = await runMutation.mutateAsync();
-      setJobId(res.job_id);
-      toast.info("Evaluation started", "This ingests the sample dataset and runs the full harness. It can take a minute or two.");
+      setStartedJobId(res.job_id);
+      await queryClient.invalidateQueries({ queryKey: evalStatusQueryKey });
+      toast.info("Evaluation started", "This ingests the sample dataset and runs the full harness. It can take several minutes.");
     } catch (err) {
       toast.error("Could not start evaluation", err instanceof Error ? err.message : "Please try again.");
     }
   }
 
   const statCards = [
+    { label: "Recall@1", value: ratioValue(metrics?.recall_at_1), sub: ratioSub(metrics?.recall_at_1, "questions"), icon: Target },
+    { label: "Recall@5", value: ratioValue(metrics?.recall_at_5), sub: ratioSub(metrics?.recall_at_5, "questions"), icon: Target },
+    { label: "Mean MRR", value: metrics?.mrr != null ? metrics.mrr.toFixed(3) : "—", sub: "reciprocal rank", icon: TrendingUp },
+    { label: "Answer Accuracy", value: ratioValue(metrics?.answer_accuracy), sub: ratioSub(metrics?.answer_accuracy, "answers"), icon: CheckCircle2 },
+    { label: "Groundedness", value: ratioValue(metrics?.groundedness), sub: ratioSub(metrics?.groundedness, "claims"), icon: CheckCircle2 },
+    { label: "Hallucination Rate", value: ratioValue(metrics?.hallucination_rate), sub: ratioSub(metrics?.hallucination_rate, "answers"), icon: ShieldAlert },
+    { label: "Abstention Accuracy", value: ratioValue(metrics?.abstention_accuracy), sub: ratioSub(metrics?.abstention_accuracy, "unanswerable"), icon: Hash },
     {
-      label: "Recall@5",
-      value: summary?.recall ? `${summary.recall.pct}%` : "—",
-      sub: summary?.recall ? `${summary.recall.hits}/${summary.recall.total} · CI ${summary.recall.ciLow}%–${summary.recall.ciHigh}%` : "no data",
-      icon: Target,
-    },
-    {
-      label: "Groundedness Rate",
-      value: summary?.groundedness ? `${summary.groundedness.pct}%` : "—",
-      sub: summary?.groundedness ? `${summary.groundedness.supported}/${summary.groundedness.total} claims · CI ${summary.groundedness.ciLow}%–${summary.groundedness.ciHigh}%` : "no data",
-      icon: CheckCircle2,
-    },
-    {
-      label: "Mean MRR",
-      value: summary?.mrr ?? "—",
-      sub: "reciprocal rank",
-      icon: TrendingUp,
-    },
-    {
-      label: "Questions Evaluated",
-      value: summary?.questionsEvaluated ?? "—",
-      sub: "from dataset.json",
-      icon: Hash,
+      label: "Mean Confidence",
+      value: metrics?.confidence.mean != null ? `${metrics.confidence.mean}%` : "—",
+      sub: metrics?.confidence.when_correct != null
+        ? `correct ${metrics.confidence.when_correct}% · other ${metrics.confidence.when_not_correct ?? "—"}%`
+        : "no data",
+      icon: Gauge,
     },
   ];
+
+  const chartData = metrics
+    ? [
+        { name: "Recall@1", value: metrics.recall_at_1?.pct ?? 0 },
+        { name: "Recall@3", value: metrics.recall_at_3?.pct ?? 0 },
+        { name: "Recall@5", value: metrics.recall_at_5?.pct ?? 0 },
+        { name: "Accuracy", value: metrics.answer_accuracy?.pct ?? 0 },
+        { name: "Grounded", value: metrics.groundedness?.pct ?? 0 },
+        { name: "Halluc.", value: metrics.hallucination_rate?.pct ?? 0 },
+        { name: "Abstain", value: metrics.abstention_accuracy?.pct ?? 0 },
+      ]
+    : [];
 
   return (
     <main style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
@@ -227,9 +220,30 @@ export default function EvaluationPage() {
         {isRunning && (
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "18px 20px", borderRadius: 12, background: "rgba(91,94,244,0.06)", border: "1px solid rgba(91,94,244,0.15)", marginBottom: 28 }}>
             <Loader2 size={16} color={C.accent} style={{ animation: "spin 0.7s linear infinite" }} />
+            <div style={{ flex: 1 }}>
             <p style={{ fontSize: 13.5, color: C.textSec }}>
-              Evaluation job {jobId ? <code style={{ fontFamily: "'JetBrains Mono', monospace" }}>{jobId.slice(0, 8)}</code> : null} is {jobStatus ?? "starting"}. The report below will refresh automatically once it finishes.
+              Evaluation {job?.status === "processing" && progress ? `in progress — ${progress.completed} of ${progress.total} questions` : "is starting"}. The report below will refresh automatically once it finishes.
             </p>
+            <div style={{ height: 6, borderRadius: 99, background: C.border, overflow: "hidden", marginTop: 10 }} role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+              <div style={{ height: "100%", width: `${progressPct}%`, background: C.accent, transition: "width 0.4s ease" }} />
+            </div>
+            </div>
+          </div>
+        )}
+
+        {failedJob && !isRunning && (
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "18px 20px", borderRadius: 12, background: "rgba(212,98,42,0.06)", border: "1px solid rgba(212,98,42,0.15)", marginBottom: 28 }}>
+            <AlertTriangle size={16} color={C.orange} style={{ marginTop: 1, flexShrink: 0 }} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: C.text, marginBottom: 4 }}>The last evaluation run failed</div>
+              <p style={{ fontSize: 13.5, color: C.textSec, marginBottom: 12 }}>{failedJob.error || "The evaluation run did not complete."}</p>
+              <button
+                onClick={handleRerun}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: C.orange, background: "rgba(212,98,42,0.1)", border: "none", borderRadius: 8, padding: "7px 13px", cursor: "pointer", fontFamily: "inherit" }}
+              >
+                <RotateCcw size={12} /> Retry evaluation
+              </button>
+            </div>
           </div>
         )}
 
@@ -268,7 +282,7 @@ export default function EvaluationPage() {
             </div>
             <div style={{ fontSize: 17, fontWeight: 700, color: C.text, marginBottom: 6 }}>No evaluation report yet</div>
             <p style={{ fontSize: 13.5, color: C.textMuted, maxWidth: 380, margin: "0 auto 20px" }}>
-              This benchmark hasn't been run in this environment yet. Run it once to generate Recall@5, MRR, and groundedness metrics against the bundled sample dataset.
+              This benchmark hasn't been run in this environment yet. Run it once to generate retrieval, answer accuracy, groundedness, hallucination, abstention, and confidence metrics against the bundled sample dataset.
             </p>
             <motion.button whileHover={{ scale: isRunning ? 1 : 1.04 }} whileTap={{ scale: isRunning ? 1 : 0.95 }}
               onClick={handleRerun} disabled={isRunning}
@@ -307,7 +321,7 @@ export default function EvaluationPage() {
           </div>
         )}
 
-        {!loading && !errorMessage && data && (
+        {!loading && !errorMessage && data && metrics && (
           <>
             <div className="pr-eval-stats">
               {statCards.map((m, i) => (
@@ -325,11 +339,30 @@ export default function EvaluationPage() {
               ))}
             </div>
 
+            <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}
+              style={{ ...S.card, padding: 26, marginBottom: 28 }}>
+              <div style={{ fontFamily: "'DM Serif Display',Georgia,serif", fontSize: 20, color: C.text, marginBottom: 3 }}>Metric Overview</div>
+              <div style={{ fontSize: 12, color: C.textMuted, marginBottom: 16 }}>
+                {metrics ? `${metrics.questions_evaluated} of ${metrics.questions_total} questions evaluated${metrics.questions_failed ? ` · ${metrics.questions_failed} failed` : ""}` : ""}
+              </div>
+              <div style={{ width: "100%", height: 240 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={chartData} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
+                    <CartesianGrid stroke="rgba(0,0,0,0.06)" vertical={false} />
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: C.textMuted }} axisLine={false} tickLine={false} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: C.textMuted }} axisLine={false} tickLine={false} width={34} />
+                    <Tooltip formatter={(v) => `${v}%`} />
+                    <Bar dataKey="value" fill="#5b5ef4" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </motion.div>
+
             <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.28 }}
               style={{ ...S.card, padding: 26 }}>
               <div style={{ marginBottom: 18 }}>
                 <div style={{ fontFamily: "'DM Serif Display',Georgia,serif", fontSize: 20, color: C.text, marginBottom: 3 }}>Full Report</div>
-                <div style={{ fontSize: 12, color: C.textMuted }}>Rendered directly from the markdown produced by backend/eval/evaluate.py</div>
+                <div style={{ fontSize: 12, color: C.textMuted }}>Generated by the backend evaluation harness from the latest completed run</div>
               </div>
               <div style={{ maxWidth: "100%", overflowX: "hidden" }}>
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
