@@ -7,6 +7,7 @@ import re
 import threading
 import uuid
 from datetime import datetime
+from typing import Awaitable, Callable
 from sqlalchemy import select, func, delete, or_, and_, exists, asc, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastembed import TextEmbedding
@@ -151,6 +152,8 @@ def chunk_text(text: str, chunk_size: int = 400, overlap: int = 50) -> list[str]
         chunk = ' '.join(words[start:end]).strip()
         if len(chunk) > 30:
             result.append(chunk)
+        if end == len(words):
+            break
         start += chunk_size - overlap
     return result
 
@@ -159,6 +162,7 @@ def _serialize_document(doc: Document) -> dict:
     return {
         "id": str(doc.id),
         "title": doc.title,
+        "source": doc.source,
         "source_type": doc.source_type,
         "chunk_count": doc.chunk_count,
         "chunk_start_index": doc.chunk_start_index,
@@ -287,12 +291,14 @@ async def reset_storage(db: AsyncSession, session_id: str) -> None:
     await invalidate_session_cache(session_id)
 
 
-async def embed_and_store(db: AsyncSession, text_chunks: list[str], source: str, session_id: str, source_type: str = "text", title: str = None) -> int:
+async def embed_and_store(db: AsyncSession, text_chunks: list[str], source: str, session_id: str, source_type: str = "text", title: str = None, should_abort: Callable[[], Awaitable[bool]] | None = None) -> int:
     _validate_session_id(session_id)
     if not text_chunks:
         return 0
     await ensure_session(db, session_id)
     vecs = await embed_chunks_cached(text_chunks)
+    if should_abort is not None and await should_abort():
+        return 0
     count_stmt = select(func.count()).select_from(DocumentChunk).where(DocumentChunk.session_id == session_id)
     existing_count = (await db.execute(count_stmt)).scalar() or 0
     doc_title = title if title else (source if len(source) <= 60 else source[:60])
@@ -364,22 +370,6 @@ def _reciprocal_rank_fusion(dense_ranked, bm25_ranked, k: int = 60):
     return sorted(fused_scores.items(), key=lambda x: x[1], reverse=True)
 
 
-async def search(db: AsyncSession, query: str, session_id: str, top_k: int = 5, threshold: float = 0.45) -> list[dict]:
-    _validate_session_id(session_id)
-    candidates = await _dense_search(db, session_id, query, top_k)
-    results = []
-    for chunk, score in candidates:
-        if score < threshold:
-            continue
-        results.append({
-            "chunk": chunk.chunk,
-            "source": chunk.source,
-            "score": score,
-            "chunk_index": chunk.chunk_index,
-        })
-    return results
-
-
 async def hybrid_search(db: AsyncSession, query: str, session_id: str, top_k: int = 5) -> list[dict]:
     _validate_session_id(session_id)
     candidate_k = top_k * 3
@@ -398,6 +388,7 @@ async def hybrid_search(db: AsyncSession, query: str, session_id: str, top_k: in
 
     if not settings.reranker_enabled:
         dense_score_by_id = {chunk.id: score for chunk, score in dense_candidates}
+        query_vector = (await asyncio.to_thread(embed_query, query))[0]
         results = []
         for chunk_id in candidate_ids[:top_k]:
             if chunk_id not in chunk_by_id:
@@ -406,7 +397,7 @@ async def hybrid_search(db: AsyncSession, query: str, session_id: str, top_k: in
             results.append({
                 "chunk": m.chunk,
                 "source": m.source,
-                "score": float(dense_score_by_id.get(chunk_id, 0.0)),
+                "score": float(dense_score_by_id[chunk_id]) if chunk_id in dense_score_by_id else float(np.dot(query_vector, np.asarray(m.embedding, dtype="float32"))),
                 "chunk_index": m.chunk_index,
             })
         return results
