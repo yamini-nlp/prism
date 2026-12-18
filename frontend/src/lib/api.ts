@@ -3,7 +3,7 @@ import { getAccessToken, refreshAccessToken, getLastRefreshFailureReason } from 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const API_VERSION_PREFIX = "/api/v1";
-const UNVERSIONED_PATHS = new Set(["/health", "/metrics", "/eval-report", "/eval-report/run"]);
+const UNVERSIONED_PATHS = new Set(["/health", "/metrics", "/eval-report", "/eval-report/run", "/eval-report/status"]);
 
 export class ApiError extends Error {
   status: number;
@@ -146,9 +146,64 @@ export interface SummaryResult {
   limitations: string;
 }
 
+export interface EvalRatio {
+  count: number;
+  total: number;
+  pct: number;
+  ci_low: number;
+  ci_high: number;
+}
+
+export interface EvalConfidenceStats {
+  mean: number | null;
+  when_correct: number | null;
+  when_not_correct: number | null;
+}
+
+export interface EvalMetrics {
+  questions_total: number;
+  questions_evaluated: number;
+  questions_failed: number;
+  recall_at_1: EvalRatio | null;
+  recall_at_3: EvalRatio | null;
+  recall_at_5: EvalRatio | null;
+  mrr: number | null;
+  answer_accuracy: EvalRatio | null;
+  groundedness: EvalRatio | null;
+  hallucination_rate: EvalRatio | null;
+  abstention_accuracy: EvalRatio | null;
+  confidence: EvalConfidenceStats;
+}
+
+export interface EvalCase {
+  index: number;
+  status: "evaluated" | "failed" | string;
+  total_claims: number;
+  supported_claims: number;
+  [key: string]: unknown;
+}
+
 export interface EvalReportResponse {
   content: string;
   generated_at: string;
+  metrics: EvalMetrics;
+  cases: EvalCase[];
+}
+
+export interface EvalJobProgress {
+  completed: number;
+  total: number;
+}
+
+export interface EvalJobStatus {
+  job_id: string;
+  status: "pending" | "processing" | "complete" | "failed" | "cancelled" | string;
+  error: string | null;
+  progress: EvalJobProgress | null;
+}
+
+export interface EvalStatusResponse {
+  job: EvalJobStatus | null;
 }
 
 export interface GenerateRequestBody {
@@ -156,6 +211,7 @@ export interface GenerateRequestBody {
   top_k: number;
   model?: string;
   verify?: boolean;
+  regenerate?: boolean;
 }
 
 export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
@@ -205,6 +261,10 @@ export interface AnalyticsSeriesPoint {
   count: number;
 }
 
+export interface AnalyticsScorePoint extends AnalyticsSeriesPoint {
+  average_score: number;
+}
+
 export interface AnalyticsRouteLatency {
   route: string;
   request_count: number;
@@ -227,7 +287,7 @@ export interface AnalyticsSummary {
   verifications: {
     total: number;
     average_grounding_score: number | null;
-    over_time: AnalyticsSeriesPoint[];
+    over_time: AnalyticsScorePoint[];
   };
   active_jobs: number;
   requests: {
@@ -406,6 +466,11 @@ export async function fetchSummary(text: string, source: string): Promise<{ summ
 
 export async function fetchEvalReport(): Promise<EvalReportResponse> {
   const res = await apiFetch("/eval-report");
+  return res.json();
+}
+
+export async function fetchEvalStatus(): Promise<EvalStatusResponse> {
+  const res = await apiFetch("/eval-report/status");
   return res.json();
 }
 
