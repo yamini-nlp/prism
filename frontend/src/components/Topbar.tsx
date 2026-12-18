@@ -4,12 +4,16 @@ import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { isNoChromeRoute, pageTitleForPath } from "@/lib/navigation";
 import { useUIStore } from "@/lib/store";
+import { getCurrentUser } from "@/lib/auth";
+import { loadDisplayName } from "@/lib/preferences";
 
 export default function Topbar() {
   const pathname = usePathname();
   const mobileDrawerOpen = useUIStore((s) => s.mobileDrawerOpen);
   const setMobileDrawerOpen = useUIStore((s) => s.setMobileDrawerOpen);
   const title = pageTitleForPath(pathname || "/");
+  const user = getCurrentUser();
+  const initial = ((user ? loadDisplayName(user.id) || user.email : "U").charAt(0) || "U").toUpperCase();
 
   if (isNoChromeRoute(pathname || "/")) return null;
 
@@ -31,7 +35,7 @@ export default function Topbar() {
       </h1>
 
       <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-[var(--bg-base)] text-[11px] font-semibold text-[var(--text-secondary)]">
-        <span aria-hidden="true">U</span>
+        <span aria-hidden="true">{initial}</span>
         <span className="sr-only">User menu</span>
       </div>
     </header>
