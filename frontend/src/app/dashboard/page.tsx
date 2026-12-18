@@ -56,25 +56,6 @@ function formatDateLabel(date: string) {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function parseEvalRows(md: string) {
-  const rows: { index: string; supportedRate: number }[] = [];
-  for (const line of md.split("\n")) {
-    if (!line.trim().startsWith("|")) continue;
-    const cells = line.split("|").map((c) => c.trim()).filter((_, i, arr) => i !== 0 && i !== arr.length - 1);
-    if (cells.length !== 9) continue;
-    if (!/^\d+$/.test(cells[0])) continue;
-    const rate = parseFloat(cells[8]);
-    if (Number.isNaN(rate)) continue;
-    rows.push({ index: cells[0], supportedRate: rate });
-  }
-  return rows;
-}
-
-function parseEvalGroundedness(md: string): number | null {
-  const match = md.match(/\*\*Groundedness rate\*\*:\s*\d+\/\d+ claims supported\s*=\s*([\d.]+)%/);
-  return match ? parseFloat(match[1]) : null;
-}
-
 function ChartCard({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
   return (
     <div style={{ ...S.card, padding: 22 }}>
@@ -137,12 +118,18 @@ export default function DashboardPage() {
   }, [analytics]);
 
   const liveVerificationSeries = useMemo(
-    () => (analytics ? analytics.verifications.over_time.map((p) => ({ label: formatDateLabel(p.date), count: p.count })) : []),
+    () => (analytics ? analytics.verifications.over_time.map((p) => ({ label: formatDateLabel(p.date), score: p.average_score })) : []),
     [analytics]
   );
 
-  const evalRows = useMemo(() => (evalQuery.data ? parseEvalRows(evalQuery.data.content) : []), [evalQuery.data]);
-  const evalGroundedness = useMemo(() => (evalQuery.data ? parseEvalGroundedness(evalQuery.data.content) : null), [evalQuery.data]);
+  const evalRows = useMemo(
+    () =>
+      (evalQuery.data?.cases ?? [])
+        .filter((c) => c.status === "evaluated" && c.total_claims > 0)
+        .map((c) => ({ index: String(c.index), supportedRate: Math.round((c.supported_claims / c.total_claims) * 1000) / 10 })),
+    [evalQuery.data]
+  );
+  const evalGroundedness = evalQuery.data?.metrics.groundedness?.pct ?? null;
 
   const hasLiveVerifications = (analytics?.verifications.total ?? 0) > 0;
   const hasDocuments = (analytics?.documents.total ?? documentsQuery.data?.length ?? 0) > 0;
@@ -339,16 +326,16 @@ export default function DashboardPage() {
 
             <ChartCard
               title="Hallucination / Verification Pass Rate"
-              hint={hasLiveVerifications ? "Verifications run per day" : evalRows.length > 0 ? "Supported claim rate per evaluation question" : undefined}
+              hint={hasLiveVerifications ? "Average grounding score per day (%)" : evalRows.length > 0 ? "Supported claim rate per evaluation question" : undefined}
             >
               {hasLiveVerifications && liveVerificationSeries.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={liveVerificationSeries} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
                     <CartesianGrid stroke="rgba(0,0,0,0.06)" vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: C.textMuted }} axisLine={false} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: C.textMuted }} axisLine={false} tickLine={false} width={28} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: C.textMuted }} axisLine={false} tickLine={false} width={28} />
                     <Tooltip contentStyle={tooltipStyle} />
-                    <Bar dataKey="count" fill="#3d9970" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="score" fill="#3d9970" radius={[6, 6, 0, 0]} name="Avg. score (%)" />
                   </BarChart>
                 </ResponsiveContainer>
               ) : evalRows.length > 0 ? (
