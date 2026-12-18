@@ -7,9 +7,11 @@ import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { S, C } from "@/lib/styles";
-import { uploadFileWithProgress, cancelJob as apiCancelJob, fetchJobStatus, ApiError, type SummaryResult, type JobStatus } from "@/lib/api";
-import { useIngestUrl, useIngestText, useGenerateSummary, documentsQueryKey } from "@/lib/queries/documents";
+import { uploadFileWithProgress, cancelJob as apiCancelJob, fetchJobStatus, fetchSummary, ApiError, type SummaryResult, type JobStatus } from "@/lib/api";
+import { useIngestUrl, useIngestText, documentsQueryKey } from "@/lib/queries/documents";
 import { toast } from "@/lib/toast";
+import { getCurrentUser } from "@/lib/auth";
+import { loadNotificationPrefs } from "@/lib/preferences";
 import { ingestUrlSchema, type IngestUrlFormValues, ingestTextSchema, type IngestTextFormValues } from "@/lib/validation/schemas";
 import {
   Upload, FileText, Link as LinkIcon, Type, ArrowRight,
@@ -31,7 +33,7 @@ const STAGE_LABELS: Record<Stage, string> = {
   cancelled: "Cancelled",
 };
 
-const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".doc", ".txt"];
+const ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt"];
 const MAX_UPLOAD_SIZE_BYTES = 20 * 1024 * 1024;
 const POLL_INTERVAL_MS = 1200;
 
@@ -111,7 +113,6 @@ export default function IngestPage() {
 
   const ingestUrlMutation = useIngestUrl();
   const ingestTextMutation = useIngestText();
-  const summaryMutation = useGenerateSummary();
 
   const updateItem = useCallback((id: string, patch: Partial<QueueItem>) => {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
@@ -120,6 +121,20 @@ export default function IngestPage() {
   const removeItem = useCallback((id: string) => {
     setItems((prev) => prev.filter((it) => it.id !== id));
   }, []);
+
+  const itemsRef = useRef<QueueItem[]>([]);
+
+  const attachJob = useCallback(
+    (id: string, jobId: string) => {
+      const current = itemsRef.current.find((it) => it.id === id);
+      if (current && current.status === "cancelled") {
+        apiCancelJob(jobId).catch(() => undefined);
+        return;
+      }
+      updateItem(id, { jobId, status: "processing", stage: "parsing", uploadProgress: 100 });
+    },
+    [updateItem]
+  );
 
   const runFileUpload = useCallback(
     (item: QueueItem) => {
@@ -133,7 +148,7 @@ export default function IngestPage() {
         controller.signal
       )
         .then((res) => {
-          updateItem(item.id, { status: "processing", stage: "parsing", jobId: res.job_id, uploadProgress: 100 });
+          attachJob(item.id, res.job_id);
         })
         .catch((err: unknown) => {
           if (err instanceof ApiError && err.code === "cancelled") {
@@ -144,34 +159,31 @@ export default function IngestPage() {
           updateItem(item.id, { status: "error", stage: "error", error: message });
         });
     },
-    [updateItem]
+    [updateItem, attachJob]
   );
 
   const runUrlIngest = useCallback(
     (item: QueueItem) => {
       if (!item.payload) return;
       updateItem(item.id, { status: "processing", stage: "parsing", error: null, jobId: null, notified: false });
-      ingestUrlMutation.mutate(item.payload, {
-        onSuccess: (data) => updateItem(item.id, { jobId: data.job_id }),
-        onError: (err) => updateItem(item.id, { status: "error", stage: "error", error: err.message || "Failed to queue URL." }),
-      });
+      ingestUrlMutation
+        .mutateAsync(item.payload)
+        .then((data) => attachJob(item.id, data.job_id))
+        .catch((err: Error) => updateItem(item.id, { status: "error", stage: "error", error: err.message || "Failed to queue URL." }));
     },
-    [ingestUrlMutation, updateItem]
+    [ingestUrlMutation, updateItem, attachJob]
   );
 
   const runTextIngest = useCallback(
     (item: QueueItem) => {
       if (!item.payload) return;
       updateItem(item.id, { status: "processing", stage: "parsing", error: null, jobId: null, notified: false });
-      ingestTextMutation.mutate(
-        { text: item.payload, source: item.label },
-        {
-          onSuccess: (data) => updateItem(item.id, { jobId: data.job_id }),
-          onError: (err) => updateItem(item.id, { status: "error", stage: "error", error: err.message || "Failed to queue text." }),
-        }
-      );
+      ingestTextMutation
+        .mutateAsync({ text: item.payload, source: item.label })
+        .then((data) => attachJob(item.id, data.job_id))
+        .catch((err: Error) => updateItem(item.id, { status: "error", stage: "error", error: err.message || "Failed to queue text." }));
     },
-    [ingestTextMutation, updateItem]
+    [ingestTextMutation, updateItem, attachJob]
   );
 
   const startItem = useCallback(
@@ -310,7 +322,6 @@ export default function IngestPage() {
     [addFiles]
   );
 
-  const itemsRef = useRef(items);
   useEffect(() => {
     itemsRef.current = items;
   }, [items]);
@@ -342,12 +353,11 @@ export default function IngestPage() {
           if (data.status === "complete") {
             updateItem(item!.id, { status: "done", stage: "ready" });
             const result = data.result || {};
-            const srcText = result.preview || "";
+            const srcText = result.summary_text || result.preview || "";
             if (srcText) {
-              summaryMutation.mutate(
-                { text: srcText, source: result.source || item!.label },
-                { onSuccess: (res) => updateItem(item!.id, { summary: res.summary }) }
-              );
+              fetchSummary(srcText, result.source || item!.label)
+                .then((res) => updateItem(item!.id, { summary: res.summary }))
+                .catch(() => undefined);
             }
             queryClient.invalidateQueries({ queryKey: documentsQueryKey });
           } else if (data.status === "failed") {
@@ -371,7 +381,7 @@ export default function IngestPage() {
       cancelled = true;
       timers.forEach(clearTimeout);
     };
-  }, [processingKey, updateItem, summaryMutation, queryClient]);
+  }, [processingKey, updateItem, queryClient]);
 
   useEffect(() => {
     items.forEach((item) => {
@@ -380,7 +390,9 @@ export default function IngestPage() {
         toast.success(`${item.label} ingested`, "Ready to query in your workspace.");
         updateItem(item.id, { notified: true });
       } else if (item.status === "error") {
-        toast.error(`${item.label} failed`, item.error || "Ingestion failed.");
+        if (loadNotificationPrefs(getCurrentUser()?.id).ingestionErrors) {
+          toast.error(`${item.label} failed`, item.error || "Ingestion failed.");
+        }
         updateItem(item.id, { notified: true });
       } else if (item.status === "cancelled") {
         toast.info(`${item.label} cancelled`);
@@ -444,7 +456,7 @@ export default function IngestPage() {
                     ref={fileRef}
                     type="file"
                     multiple
-                    accept=".pdf,.doc,.docx,.txt"
+                    accept=".pdf,.docx,.txt"
                     style={visuallyHiddenInput}
                     onChange={(e) => {
                       if (e.target.files?.length) addFiles(e.target.files);
@@ -456,7 +468,7 @@ export default function IngestPage() {
                     Drop files here, or click to browse
                   </div>
                   <div style={{ fontSize: 12.5, color: C.textMuted }}>
-                    Supports PDF, DOC, DOCX, TXT · Max {formatBytes(MAX_UPLOAD_SIZE_BYTES)} per file · Multiple files supported
+                    Supports PDF, DOCX, TXT · Max {formatBytes(MAX_UPLOAD_SIZE_BYTES)} per file · Multiple files supported
                   </div>
                 </label>
               </div>
