@@ -15,11 +15,6 @@ from core import schemas
 router = APIRouter()
 logger = logging.getLogger("prism")
 
-# These headers matter as much as the streaming logic itself: without them,
-# many reverse proxies (Render's, nginx, etc.) buffer the entire
-# text/event-stream response before forwarding it to the browser, which
-# looks exactly like the client hanging on "Generating response..." even
-# though the backend is producing tokens correctly.
 SSE_HEADERS = {
     "Cache-Control": "no-cache, no-transform",
     "X-Accel-Buffering": "no",
@@ -60,12 +55,6 @@ async def _live_stream(cache_key: str, query: str, session_id: str, top_k: int, 
                 final_payload = payload
             yield event
     except Exception:
-        # stream_rag already guards its own internals with try/except, but
-        # this is a last-resort safety net: if anything still escapes, we
-        # must emit a "done" event rather than silently closing the
-        # connection, otherwise the frontend has no signal to stop showing
-        # the "Generating response..." indicator and the request appears to
-        # hang forever with no error surfaced to the user.
         logger.exception("unhandled error while streaming generation", extra={"session_id": session_id})
         message = "Something went wrong while generating the answer. Please try again."
         yield _sse("error", {"message": message, "code": "stream_failed"})
@@ -95,7 +84,7 @@ async def generate(request: Request, body: schemas.GenerateRequest, current_user
 
     session_id = get_session_id(current_user)
     cache_key = _generation_cache_key(session_id, body.query, body.top_k, body.model)
-    cached_result = await get_cache(cache_key)
+    cached_result = None if body.regenerate else await get_cache(cache_key)
 
     if cached_result is not None:
         record_cache_hit(cache_key)
