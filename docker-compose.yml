@@ -54,13 +54,10 @@ services:
     env_file:
       - .env
     environment:
-      - DATA_DIR=/app/data
       - DATABASE_URL=postgresql+asyncpg://prism:prism@postgres:5432/prism
       - REDIS_URL=redis://redis:6379/0
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
       - PORT=8000
-    volumes:
-      - backend_data:/app/data
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
@@ -100,7 +97,6 @@ services:
       - prism_network
 
 volumes:
-  backend_data:
   postgres_data:
   redis_data:
 
