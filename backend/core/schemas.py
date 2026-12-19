@@ -1,5 +1,6 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -84,10 +85,16 @@ class ClaimResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     claim: str
-    label: str
+    label: Literal["supported", "uncertain", "unsupported", "contradicted"]
     confidence: float = 0.0
     supporting_chunk: str | None = None
     source_chunk_index: int | None = None
+    verdict: Literal["supported", "contradicted", "insufficient", "conflicting"] | None = None
+    verification_method: Literal["lexical", "llm", "lexical_fallback"] = "lexical"
+    rationale: str | None = None
+    overlap_score: float | None = None
+    contradicting_chunk: str | None = None
+    contradicting_chunk_index: int | None = None
 
 
 class VerifyResponse(BaseModel):
@@ -98,8 +105,10 @@ class VerifyResponse(BaseModel):
     supported_count: int
     unsupported_count: int
     uncertain_count: int = 0
+    contradicted_count: int = 0
+    conflicting_count: int = 0
+    unverifiable_count: int = 0
     grounding_score: float
-
 
 
 class GenerationVerificationSummary(BaseModel):
