@@ -17,9 +17,11 @@ import {
   profileSettingsSchema, type ProfileSettingsFormValues,
   passwordSettingsSchema, type PasswordSettingsFormValues,
 } from "@/lib/validation/schemas";
+import { useGenerationSettings } from "@/lib/useGenerationSettings";
+import { defaultGenerationSettings, parseTopK, validateTopK } from "@/lib/generationSettings";
 import {
   User, Mail, Lock, Bell, ShieldAlert, Save, Loader2,
-  Info, Trash2, CheckCircle2,
+  Info, Trash2, CheckCircle2, SlidersHorizontal, AlertTriangle, RotateCcw,
 } from "lucide-react";
 
 const sectionCardStyle = { ...S.card, padding: 26 } as const;
@@ -159,6 +161,49 @@ export default function SettingsPage() {
     } finally {
       setNotificationsSaving(false);
     }
+  }
+
+  const generation = useGenerationSettings();
+  const [draftModel, setDraftModel] = useState("");
+  const [draftTopK, setDraftTopK] = useState("");
+  const [generationSaving, setGenerationSaving] = useState(false);
+  const [generationSavedAt, setGenerationSavedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!generation.settings) return;
+    setDraftModel(generation.settings.model);
+    setDraftTopK(String(generation.settings.topK));
+  }, [generation.settings]);
+
+  const topKError = generation.options ? validateTopK(draftTopK, generation.options) : null;
+  const generationDirty = !!generation.settings && (draftModel !== generation.settings.model || draftTopK.trim() !== String(generation.settings.topK));
+  const canSaveGeneration = generation.status === "ready" && !topKError && generationDirty && !generationSaving;
+
+  function handleGenerationSave() {
+    if (!generation.options || topKError) return;
+    const parsed = parseTopK(draftTopK);
+    if (parsed === null) return;
+    setGenerationSaving(true);
+    try {
+      const saved = generation.save({ model: draftModel, topK: parsed });
+      setDraftModel(saved.model);
+      setDraftTopK(String(saved.topK));
+      setGenerationSavedAt(Date.now());
+      toast.success("Answer settings saved", "The Workspace will use this model and top-k for new questions.");
+    } catch (err) {
+      setGenerationSavedAt(null);
+      toast.error("Could not save answer settings", err instanceof Error ? err.message : "Please try again.");
+    } finally {
+      setGenerationSaving(false);
+    }
+  }
+
+  function handleGenerationReset() {
+    if (!generation.options) return;
+    const defaults = defaultGenerationSettings(generation.options);
+    setDraftModel(defaults.model);
+    setDraftTopK(String(defaults.topK));
+    setGenerationSavedAt(null);
   }
 
   const resetMutation = useResetDocuments();
@@ -424,6 +469,114 @@ export default function SettingsPage() {
                 <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: C.green, marginTop: 10 }}>
                   <CheckCircle2 size={13} /> Saved just now
                 </div>
+              )}
+            </div>
+
+            <div style={sectionCardStyle}>
+              <SectionHeader icon={SlidersHorizontal} iconColor={C.accent} title="Answer settings" />
+
+              {generation.status === "loading" && (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.textMuted }}>
+                  <Loader2 size={14} style={{ animation: "spin 0.7s linear infinite" }} />
+                  Loading available models…
+                </div>
+              )}
+
+              {generation.status === "error" && (
+                <div role="alert" style={{ padding: "11px 15px", borderRadius: 10, background: C.redBg, border: "1px solid rgba(220,38,38,0.2)", display: "flex", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
+                  <AlertTriangle size={15} color={C.red} />
+                  <span style={{ fontSize: 13, color: C.red, flex: 1, minWidth: 180 }}>
+                    {generation.error?.message || "Could not load the available models."}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={generation.refetch}
+                    disabled={generation.isRefetching}
+                    style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: C.red, background: "rgba(220,38,38,0.1)", border: "none", borderRadius: 7, padding: "5px 10px", cursor: "pointer", fontFamily: "inherit" }}
+                  >
+                    <RotateCcw size={12} /> Retry
+                  </button>
+                </div>
+              )}
+
+              {generation.status === "ready" && generation.options && (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    handleGenerationSave();
+                  }}
+                  noValidate
+                  style={{ display: "flex", flexDirection: "column", gap: 16 }}
+                >
+                  <div>
+                    <label style={fieldLabelStyle} htmlFor="answer-model">Model</label>
+                    <select
+                      id="answer-model"
+                      value={draftModel}
+                      onChange={(event) => { setDraftModel(event.target.value); setGenerationSavedAt(null); }}
+                      style={S.input}
+                    >
+                      {generation.options.models.map((model) => (
+                        <option key={model.id} value={model.id}>{model.label}</option>
+                      ))}
+                    </select>
+                    <div style={fieldHintStyle}>Only models the server supports are listed.</div>
+                  </div>
+
+                  <div>
+                    <label style={fieldLabelStyle} htmlFor="answer-top-k">Top-k retrieved passages</label>
+                    <input
+                      id="answer-top-k"
+                      type="text"
+                      inputMode="numeric"
+                      value={draftTopK}
+                      onChange={(event) => { setDraftTopK(event.target.value); setGenerationSavedAt(null); }}
+                      aria-invalid={topKError ? true : undefined}
+                      aria-describedby="answer-top-k-help"
+                      style={{ ...S.input, borderColor: topKError ? C.red : undefined }}
+                    />
+                    {topKError ? (
+                      <div id="answer-top-k-help" style={fieldErrorStyle}>{topKError}</div>
+                    ) : (
+                      <div id="answer-top-k-help" style={fieldHintStyle}>
+                        How many passages are retrieved for each question. Allowed: {generation.options.top_k.min} to {generation.options.top_k.max} (default {generation.options.top_k.default}).
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                    <motion.button
+                      type="submit"
+                      whileHover={{ scale: canSaveGeneration ? 1.02 : 1 }}
+                      whileTap={{ scale: canSaveGeneration ? 0.97 : 1 }}
+                      disabled={!canSaveGeneration}
+                      style={canSaveGeneration ? { ...S.btnPrimary, justifyContent: "center" } : S.btnPrimaryDisabled}
+                    >
+                      {generationSaving ? (
+                        <>
+                          <Loader2 size={14} style={{ animation: "spin 0.7s linear infinite" }} />
+                          Saving…
+                        </>
+                      ) : (
+                        <>
+                          <Save size={14} />
+                          Save answer settings
+                        </>
+                      )}
+                    </motion.button>
+                    <button type="button" onClick={handleGenerationReset} disabled={generationSaving} style={S.btnSecondary}>
+                      Use defaults
+                    </button>
+                  </div>
+
+                  <div style={fieldHintStyle}>Saved in this browser and applied to new questions in the Workspace.</div>
+
+                  {generationSavedAt && !generationSaving && !generationDirty && (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: C.green }}>
+                      <CheckCircle2 size={13} /> Saved just now
+                    </div>
+                  )}
+                </form>
               )}
             </div>
 
