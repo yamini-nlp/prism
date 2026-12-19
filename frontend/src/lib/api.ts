@@ -346,12 +346,22 @@ export interface PersistedCitation {
   chunk_index: number;
 }
 
+export type VerificationVerdict = "supported" | "contradicted" | "insufficient" | "conflicting";
+
+export type VerificationMethod = "lexical" | "llm" | "lexical_fallback";
+
 export interface PersistedGroundingClaim {
   claim: string;
-  label: "supported" | "uncertain" | "unsupported" | string;
+  label: "supported" | "uncertain" | "unsupported" | "contradicted" | string;
   confidence?: number;
   supporting_chunk?: string | null;
   source_chunk_index?: number | null;
+  verdict?: VerificationVerdict | null;
+  verification_method?: VerificationMethod;
+  rationale?: string | null;
+  overlap_score?: number | null;
+  contradicting_chunk?: string | null;
+  contradicting_chunk_index?: number | null;
 }
 
 export interface PersistedVerificationSummary {
@@ -560,7 +570,7 @@ export async function resetDocuments(): Promise<ResetResponse> {
   return res.json();
 }
 
-export type VerificationLabel = "supported" | "uncertain" | "unsupported";
+export type VerificationLabel = "supported" | "uncertain" | "unsupported" | "contradicted";
 
 export interface VerificationClaim {
   claim: string;
@@ -568,6 +578,12 @@ export interface VerificationClaim {
   confidence: number;
   supporting_chunk: string | null;
   source_chunk_index: number | null;
+  verdict?: VerificationVerdict | null;
+  verification_method?: VerificationMethod;
+  rationale?: string | null;
+  overlap_score?: number | null;
+  contradicting_chunk?: string | null;
+  contradicting_chunk_index?: number | null;
 }
 
 export interface VerificationResponse {
@@ -576,6 +592,9 @@ export interface VerificationResponse {
   supported_count: number;
   uncertain_count: number;
   unsupported_count: number;
+  contradicted_count?: number;
+  conflicting_count?: number;
+  unverifiable_count?: number;
   grounding_score: number;
 }
 
