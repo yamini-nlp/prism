@@ -23,6 +23,21 @@ export async function mockEmptyDocuments(page: Page) {
   });
 }
 
+export async function mockEmptyGenerations(page: Page) {
+  await page.route(`${API_BASE_URL}/api/v1/generations/**`, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "X-Total-Count": "0", "X-Has-More": "false" },
+      body: JSON.stringify([]),
+    });
+  });
+}
+
 export async function mockAnalyticsSummary(page: Page) {
   await page.route(`${API_BASE_URL}/api/v1/analytics/summary`, async (route) => {
     await route.fulfill({
@@ -52,6 +67,7 @@ export async function mockEvalReport(page: Page) {
 export async function mockDashboardDependencies(page: Page) {
   await mockHealth(page);
   await mockEmptyDocuments(page);
+  await mockEmptyGenerations(page);
   await mockAnalyticsSummary(page);
   await mockEvalReport(page);
 }
