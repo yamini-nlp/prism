@@ -31,9 +31,6 @@ SUPPORTED = claim("supported", 100.0)
 UNSUPPORTED = claim("unsupported", 12.0)
 
 
-# --- retrieval-only (no answer yet) -------------------------------------------------
-
-
 def test_no_chunks_gives_zero_confidence():
     assert compute_confidence([]) == 0.0
     assert compute_confidence([], [SUPPORTED]) == 0.0
@@ -197,9 +194,6 @@ def test_mixed_answer_scores_below_grounded_and_above_invented():
 def test_supported_answer_from_weakly_retrieved_chunk_is_capped_by_relevance():
     value, _ = confidence_for_answer("Qubits can exist in a superposition of both zero and one simultaneously [1].", score=0.30)
     assert value == 30.0
-
-
-# --- end to end through stream_rag --------------------------------------------------
 
 
 def parse_sse(raw_events):
