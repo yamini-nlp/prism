@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -17,8 +17,8 @@ import {
   Inbox,
   ArrowRight,
 } from "lucide-react";
-import { getCurrentUser } from "@/lib/auth";
-import { conversationStorageKeyPrefix } from "@/lib/conversationStorage";
+import { useGenerations } from "@/lib/queries/generations";
+import type { PersistedGeneration } from "@/lib/api";
 
 type Citation = {
   id: string;
@@ -47,16 +47,6 @@ type GenerationRecord = {
   grounding: GroundingClaim[];
 };
 
-// A generation's assistant message id is a millisecond timestamp (optionally
-// suffixed with "r" for a retried/regenerated answer). Used to order
-// generations most-recent-first across every merged document-set key, the
-// same way Source Trace orders them.
-function tsFromId(id: string): number | null {
-  const numeric = id.endsWith("r") ? id.slice(0, -1) : id;
-  const n = Number(numeric);
-  return Number.isFinite(n) ? n : null;
-}
-
 type Phase = "loading" | "ready" | "empty" | "error";
 
 const STATUS_CFG: Record<ClaimLabel, { color: string; bg: string; border: string; icon: typeof CheckCircle; label: string }> = {
@@ -76,53 +66,15 @@ function truncate(text: string, max: number): string {
   return trimmed.slice(0, max).trim() + "…";
 }
 
-function readGenerations(): GenerationRecord[] {
-  const prefix = conversationStorageKeyPrefix(getCurrentUser()?.id);
-  const seenIds = new Set<string>();
-  const records: GenerationRecord[] = [];
-
-  const keys: string[] = [];
-  for (let i = 0; i < window.localStorage.length; i++) {
-    const key = window.localStorage.key(i);
-    if (key && key.startsWith(prefix)) keys.push(key);
-  }
-
-  for (const key of keys) {
-    let parsed: unknown;
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (!raw) continue;
-      parsed = JSON.parse(raw);
-    } catch {
-      // Skip a corrupted entry for one document-set key rather than
-      // failing the whole page — other conversations may still be valid.
-      continue;
-    }
-    if (!Array.isArray(parsed)) continue;
-
-    for (const m of parsed) {
-      if (!m || typeof m !== "object") continue;
-      if (m.role !== "assistant") continue;
-      if (m.streaming || m.errored) continue;
-      if (typeof m.content !== "string" || !m.content.trim()) continue;
-
-      const id = String(m.id ?? "");
-      if (!id || seenIds.has(id)) continue;
-      seenIds.add(id);
-
-      records.push({
-        id,
-        query: typeof m.query === "string" ? m.query : "",
-        content: m.content,
-        citations: Array.isArray(m.citations) ? m.citations : [],
-        confidence: typeof m.confidence === "number" ? m.confidence : undefined,
-        grounding: Array.isArray(m.grounding) ? m.grounding : [],
-      });
-    }
-  }
-
-  records.sort((a, b) => (tsFromId(b.id) ?? 0) - (tsFromId(a.id) ?? 0));
-  return records;
+function toRecord(g: PersistedGeneration): GenerationRecord {
+  return {
+    id: g.id,
+    query: g.query,
+    content: g.answer,
+    citations: Array.isArray(g.citations) ? g.citations : [],
+    confidence: typeof g.confidence_score === "number" ? g.confidence_score : undefined,
+    grounding: Array.isArray(g.grounding) ? g.grounding : [],
+  };
 }
 
 function LoadingSkeleton() {
@@ -142,36 +94,30 @@ function LoadingSkeleton() {
 
 export default function VerificationPage() {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>("loading");
-  const [generations, setGenerations] = useState<GenerationRecord[]>([]);
+  const { data, isLoading, isError, error, refetch } = useGenerations();
   const [selectedId, setSelectedId] = useState<string>("");
-  const [errorMsg, setErrorMsg] = useState("");
 
-  const load = useCallback(() => {
-    setPhase("loading");
-    setErrorMsg("");
-    const timer = window.setTimeout(() => {
-      try {
-        const records = readGenerations();
-        setGenerations(records);
-        if (records.length === 0) {
-          setPhase("empty");
-        } else {
-          setSelectedId(prev => (records.some(r => r.id === prev) ? prev : records[0].id));
-          setPhase("ready");
-        }
-      } catch (e: any) {
-        setErrorMsg(e?.message || "Could not read generation history from this browser.");
-        setPhase("error");
-      }
-    }, 260);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const generations = useMemo(
+    () => (data ?? []).filter(g => g.answer.trim()).map(toRecord),
+    [data]
+  );
+
+  const phase: Phase = isLoading
+    ? "loading"
+    : isError && !data
+      ? "error"
+      : generations.length === 0
+        ? "empty"
+        : "ready";
+  const errorMsg = isError ? (error instanceof Error ? error.message : "Could not load generation history from the server.") : "";
+  const load = () => {
+    refetch();
+  };
 
   useEffect(() => {
-    const cancel = load();
-    return cancel;
-  }, [load]);
+    if (generations.length === 0) return;
+    setSelectedId(prev => (generations.some(r => r.id === prev) ? prev : generations[0].id));
+  }, [generations]);
 
   const selected = generations.find(g => g.id === selectedId) || null;
   const claims = selected?.grounding ?? [];
