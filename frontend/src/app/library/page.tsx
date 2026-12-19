@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { S, C } from "@/lib/styles";
 import Skeleton from "@/components/ui/Skeleton";
-import { useDocuments } from "@/lib/queries/documents";
+import { useDocuments, useDeleteDocument } from "@/lib/queries/documents";
+import { toast } from "@/lib/toast";
 import { libraryFilterSchema, type LibraryFilterFormValues } from "@/lib/validation/schemas";
-import { FileText, Search, Plus, ArrowRight, BookOpen, Calendar, AlertTriangle, RotateCcw } from "lucide-react";
+import { FileText, Search, Plus, ArrowRight, BookOpen, Calendar, AlertTriangle, RotateCcw, Trash2, Loader2 } from "lucide-react";
 
 const PALETTE = ["#5b5ef4", "#3b82f6", "#d4622a", "#3d9970"];
 
@@ -25,6 +26,39 @@ export default function LibraryPage() {
     refetchInterval: 15_000,
     refetchIntervalInBackground: true,
   });
+
+  const deleteMutation = useDeleteDocument();
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+  const deletingId = deleteMutation.isPending ? deleteMutation.variables ?? null : null;
+
+  const startDelete = (id: string) => {
+    if (deleteMutation.isPending) return;
+    setDeleteError(null);
+    setConfirmingId(id);
+  };
+
+  const cancelDelete = () => {
+    if (deleteMutation.isPending) return;
+    setDeleteError(null);
+    setConfirmingId(null);
+  };
+
+  const confirmDelete = (id: string, title: string) => {
+    if (deleteMutation.isPending) return;
+    setDeleteError(null);
+    deleteMutation.mutate(id, {
+      onSuccess: () => {
+        setConfirmingId(null);
+        toast.success("Document deleted", title);
+      },
+      onError: (e: Error) => {
+        const message = e.message || "Could not delete this document.";
+        setDeleteError({ id, message });
+        toast.error("Could not delete document", message);
+      },
+    });
+  };
 
   const {
     register,
@@ -197,29 +231,84 @@ export default function LibraryPage() {
 
                   <div style={{ height:1, background:C.border }} />
 
-                  <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
-                    <div style={{ display:"flex", gap:14 }}>
-                      <div style={{ display:"flex", alignItems:"center", gap:5 }}>
-                        <BookOpen size={12} color={C.textMuted} />
-                        <span style={{ fontSize:11, color:C.textMuted }}>{doc.chunk_count} chunks</span>
+                  {confirmingId === doc.id ? (
+                    <div role="alertdialog" aria-label={`Confirm deletion of ${doc.title}`} style={{ display:"flex", flexDirection:"column", gap:10 }}>
+                      <div style={{ fontSize:12.5, color:C.text, lineHeight:1.5 }}>
+                        Delete this document and its {doc.chunk_count} indexed chunk{doc.chunk_count !== 1 ? "s" : ""}? This cannot be undone.
                       </div>
-                      <div style={{ display:"flex", alignItems:"center", gap:5 }}>
-                        <Calendar size={12} color={C.textMuted} />
-                        <span style={{ fontSize:11, color:C.textMuted }}>{sourceLabel(doc.source_type)}</span>
+                      {deleteError && deleteError.id === doc.id && (
+                        <div role="alert" style={{ display:"flex", alignItems:"center", gap:7, fontSize:12, color:C.red, fontWeight:600 }}>
+                          <AlertTriangle size={12} /> {deleteError.message}
+                        </div>
+                      )}
+                      <div style={{ display:"flex", gap:8, justifyContent:"flex-end" }}>
+                        <button
+                          type="button"
+                          onClick={cancelDelete}
+                          disabled={deletingId === doc.id}
+                          style={{ ...S.btnSecondary, padding:"6px 12px", fontSize:12, opacity: deletingId === doc.id ? 0.5 : 1, cursor: deletingId === doc.id ? "default" : "pointer" }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => confirmDelete(doc.id, doc.title)}
+                          disabled={deleteMutation.isPending}
+                          style={{
+                            display:"flex", alignItems:"center", gap:6,
+                            fontSize:12, fontWeight:700, color:"#ffffff",
+                            background:C.red, border:"none", borderRadius:8, padding:"6px 12px",
+                            cursor: deleteMutation.isPending ? "default" : "pointer", fontFamily:"inherit",
+                            opacity: deleteMutation.isPending ? 0.7 : 1,
+                          }}
+                        >
+                          {deletingId === doc.id ? <><Loader2 size={12} className="animate-spin" /> Deleting…</> : <><Trash2 size={12} /> {deleteError && deleteError.id === doc.id ? "Retry delete" : "Delete"}</>}
+                        </button>
                       </div>
                     </div>
-                    <Link href="/workspace" style={{ textDecoration:"none" }}>
-                      <button style={{
-                        display:"flex", alignItems:"center", gap:5,
-                        fontSize:12, fontWeight:600, color:color,
-                        background: color + "12",
-                        border:"none", borderRadius:8, padding:"6px 12px",
-                        cursor:"pointer", fontFamily:"inherit",
-                      }}>
-                        Query <ArrowRight size={11} />
-                      </button>
-                    </Link>
-                  </div>
+                  ) : (
+                    <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+                      <div style={{ display:"flex", gap:14 }}>
+                        <div style={{ display:"flex", alignItems:"center", gap:5 }}>
+                          <BookOpen size={12} color={C.textMuted} />
+                          <span style={{ fontSize:11, color:C.textMuted }}>{doc.chunk_count} chunks</span>
+                        </div>
+                        <div style={{ display:"flex", alignItems:"center", gap:5 }}>
+                          <Calendar size={12} color={C.textMuted} />
+                          <span style={{ fontSize:11, color:C.textMuted }}>{sourceLabel(doc.source_type)}</span>
+                        </div>
+                      </div>
+                      <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                        <button
+                          type="button"
+                          onClick={() => startDelete(doc.id)}
+                          disabled={deleteMutation.isPending}
+                          aria-label={`Delete ${doc.title}`}
+                          title="Delete document"
+                          style={{
+                            display:"flex", alignItems:"center", justifyContent:"center",
+                            width:30, height:30, borderRadius:8,
+                            color:C.red, background:C.redBg,
+                            border:"none", cursor: deleteMutation.isPending ? "default" : "pointer",
+                            opacity: deleteMutation.isPending ? 0.5 : 1, fontFamily:"inherit",
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                        <Link href="/workspace" style={{ textDecoration:"none" }}>
+                          <button style={{
+                            display:"flex", alignItems:"center", gap:5,
+                            fontSize:12, fontWeight:600, color:color,
+                            background: color + "12",
+                            border:"none", borderRadius:8, padding:"6px 12px",
+                            cursor:"pointer", fontFamily:"inherit",
+                          }}>
+                            Query <ArrowRight size={11} />
+                          </button>
+                        </Link>
+                      </div>
+                    </div>
+                  )}
                 </motion.div>
               );
             })}
