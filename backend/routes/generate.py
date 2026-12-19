@@ -9,6 +9,7 @@ from core.models import User
 from core.limiter import limiter, GENERATE_RATE_LIMIT
 from core.errors import ValidationAppError
 from core.cache import get_cache, set_cache
+from core.llm_config import DEFAULT_MODEL, SUPPORTED_MODELS, TOP_K_DEFAULT, TOP_K_MAX, TOP_K_MIN
 from core.metrics import record_cache_hit, record_cache_miss
 from core import schemas
 
@@ -82,6 +83,20 @@ async def _live_stream(cache_key: str, query: str, session_id: str, top_k: int, 
 
     if final_payload is not None and not final_payload.get("error"):
         await set_cache(cache_key, final_payload, GENERATION_CACHE_TTL_SECONDS)
+
+@router.get(
+    "/options",
+    response_model=schemas.GenerateOptionsResponse,
+    summary="Get supported generation settings",
+    description="Return the models the backend accepts for generation and the allowed range for the top-k retrieval setting.",
+)
+async def generate_options(current_user: User = Depends(get_current_user)):
+    return schemas.GenerateOptionsResponse(
+        models=[schemas.ModelOption(id=model_id, label=label) for model_id, label in SUPPORTED_MODELS.items()],
+        default_model=DEFAULT_MODEL,
+        top_k=schemas.TopKLimits(min=TOP_K_MIN, max=TOP_K_MAX, default=TOP_K_DEFAULT),
+    )
+
 
 @router.post(
     "/",
