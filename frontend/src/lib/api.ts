@@ -338,6 +338,63 @@ export async function deleteDocument(documentId: string): Promise<{ status: stri
   return res.json();
 }
 
+export interface PersistedCitation {
+  id: string;
+  text: string;
+  source: string;
+  score: number;
+  chunk_index: number;
+}
+
+export interface PersistedGroundingClaim {
+  claim: string;
+  label: "supported" | "uncertain" | "unsupported" | string;
+  confidence?: number;
+  supporting_chunk?: string | null;
+  source_chunk_index?: number | null;
+}
+
+export interface PersistedVerificationSummary {
+  id: string;
+  total_claims: number;
+  supported_count: number;
+  unsupported_count: number;
+  grounding_score: number;
+  created_at: string;
+}
+
+export interface PersistedGeneration {
+  id: string;
+  query: string;
+  answer: string;
+  model: string;
+  confidence_score: number;
+  citations: PersistedCitation[];
+  hallucination_flags: string[];
+  grounding: PersistedGroundingClaim[];
+  verification: PersistedVerificationSummary | null;
+  created_at: string;
+}
+
+export interface GenerationListParams {
+  limit?: number;
+  offset?: number;
+}
+
+export async function fetchGenerations(params: GenerationListParams = {}): Promise<PersistedGeneration[]> {
+  const search = new URLSearchParams();
+  if (typeof params.limit === "number") search.set("limit", String(params.limit));
+  if (typeof params.offset === "number") search.set("offset", String(params.offset));
+  const qs = search.toString();
+  const res = await apiFetch(`/generations/${qs ? `?${qs}` : ""}`);
+  return res.json();
+}
+
+export async function fetchGeneration(generationId: string): Promise<PersistedGeneration> {
+  const res = await apiFetch(`/generations/${encodeURIComponent(generationId)}`);
+  return res.json();
+}
+
 export async function fetchJobStatus(jobId: string): Promise<JobStatus> {
   const res = await apiFetch(`/jobs/${jobId}`);
   return res.json();
