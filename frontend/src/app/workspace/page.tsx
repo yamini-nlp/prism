@@ -3,11 +3,12 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { S, C } from "@/lib/styles";
-import { useGenerate } from "@/lib/queries/generations";
+import { useGenerate, useGenerations } from "@/lib/queries/generations";
+import type { PersistedGeneration } from "@/lib/api";
 import { useDocuments } from "@/lib/queries/documents";
 import CitationPopover, { type Citation } from "@/components/CitationPopover";
 import { getCurrentUser } from "@/lib/auth";
-import { conversationStorageKey, queryLogStorageKey, hashDocumentIds } from "@/lib/conversationStorage";
+import { conversationResetStorageKey, queryLogStorageKey } from "@/lib/conversationStorage";
 import {
   Send, Loader2, BookOpen, CheckCircle, AlertTriangle, ChevronDown, ChevronUp,
   RefreshCw, MessageSquarePlus, Inbox, RotateCcw,
@@ -17,6 +18,7 @@ import Link from "next/link";
 type GroundingClaim = { claim: string; label: "supported" | "uncertain" | "unsupported"; confidence: number; supporting_chunk: string | null };
 type Message = {
   id: string;
+  serverId?: string;
   role: "user" | "assistant";
   content: string;
   query?: string;
@@ -42,23 +44,46 @@ function logQuery(confidence: number, latency: number) {
   }
 }
 
-function loadConversation(docFingerprint: string | null): Message[] {
-  if (typeof window === "undefined") return [];
+function readConversationResetAt(): number {
+  if (typeof window === "undefined") return 0;
   try {
-    const key = conversationStorageKey(getCurrentUser()?.id, docFingerprint);
-    const raw = JSON.parse(localStorage.getItem(key) || "[]");
-    if (!Array.isArray(raw)) return [];
-    return raw.map((m: Message) => ({ ...m, streaming: false }));
-  } catch { return []; }
+    const raw = localStorage.getItem(conversationResetStorageKey(getCurrentUser()?.id));
+    const parsed = raw ? Date.parse(raw) : NaN;
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
 }
 
-function saveConversation(messages: Message[], docFingerprint: string | null) {
+function writeConversationResetAt(timestampMs: number) {
   if (typeof window === "undefined") return;
   try {
-    const key = conversationStorageKey(getCurrentUser()?.id, docFingerprint);
-    localStorage.setItem(key, JSON.stringify(messages));
+    localStorage.setItem(conversationResetStorageKey(getCurrentUser()?.id), new Date(timestampMs).toISOString());
   } catch {
   }
+}
+
+function messagesFromGenerations(generations: PersistedGeneration[], resetAt: number, knownServerIds: Set<string>): Message[] {
+  const ordered = [...generations]
+    .filter(g => g.answer.trim() && !knownServerIds.has(g.id) && Date.parse(g.created_at) > resetAt)
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const messages: Message[] = [];
+  for (const g of ordered) {
+    messages.push({ id: `${g.id}-q`, role: "user", content: g.query });
+    messages.push({
+      id: g.id,
+      serverId: g.id,
+      role: "assistant",
+      content: g.answer,
+      query: g.query,
+      citations: g.citations,
+      confidence: g.confidence_score,
+      grounding: g.grounding as GroundingClaim[],
+      streaming: false,
+      errored: false,
+    });
+  }
+  return messages;
 }
 
 const MODEL_NAMES: Record<string, string> = {
@@ -323,27 +348,30 @@ export default function WorkspacePage() {
   const settings = SETTINGS;
   const [hydrated, setHydrated] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const hydratedRef = useRef(false);
   const generateMutation = useGenerate();
   const { data: documents, isLoading: documentsLoading } = useDocuments();
-  const docFingerprint = documentsLoading ? null : hashDocumentIds((documents || []).map((d: { id: string }) => d.id));
-  const loadedFingerprintRef = useRef<string | null>(null);
+  const {
+    data: serverGenerations,
+    isLoading: historyLoading,
+    isError: historyError,
+    error: historyErrorObject,
+    refetch: refetchHistory,
+    isRefetching: historyRefetching,
+  } = useGenerations();
 
   useEffect(() => {
-    if (documentsLoading) return;
-    if (loadedFingerprintRef.current === docFingerprint) return;
-    loadedFingerprintRef.current = docFingerprint;
-    setMessages(loadConversation(docFingerprint));
-    setInput("");
-    setError("");
-    setLastQuery(null);
+    if (hydratedRef.current || historyLoading || !serverGenerations) return;
+    hydratedRef.current = true;
+    const resetAt = readConversationResetAt();
+    setMessages(current => {
+      const known = new Set(current.map(m => m.serverId).filter((id): id is string => !!id));
+      return [...messagesFromGenerations(serverGenerations, resetAt, known), ...current];
+    });
     setHydrated(true);
-  }, [documentsLoading, docFingerprint]);
+  }, [serverGenerations, historyLoading]);
 
-  useEffect(() => {
-    if (!hydrated) return;
-    if (loadedFingerprintRef.current !== docFingerprint) return;
-    saveConversation(messages, docFingerprint);
-  }, [messages, hydrated, docFingerprint]);
+  const historyReady = !historyLoading;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -381,6 +409,7 @@ export default function WorkspacePage() {
             setMessages(m => m.map(msg => msg.id === assistantId ? {
               ...msg,
               content: data.answer ?? msg.content,
+              serverId: data.generation_id ?? undefined,
               citations: data.citations ?? msg.citations,
               confidence: conf,
               grounding: data.grounding || [],
@@ -405,7 +434,7 @@ export default function WorkspacePage() {
   }, [generateMutation, settings.model, settings.topK]);
 
   const send = () => {
-    if (!input.trim() || generateMutation.isPending) return;
+    if (!input.trim() || generateMutation.isPending || !historyReady) return;
     const q = input.trim();
     setInput(""); setError("");
     setMessages(m => [...m, { id: Date.now().toString(), role: "user", content: q }]);
@@ -427,6 +456,7 @@ export default function WorkspacePage() {
       confidence: undefined,
       grounding: undefined,
       latency: undefined,
+      serverId: undefined,
       streaming: true,
       errored: false,
     } : msg));
@@ -453,10 +483,12 @@ export default function WorkspacePage() {
     setInput("");
     setError("");
     setLastQuery(null);
-    saveConversation([], docFingerprint);
+    const newestKnown = (serverGenerations ?? []).reduce((max, g) => Math.max(max, Date.parse(g.created_at) || 0), 0);
+    writeConversationResetAt(Math.max(Date.now(), newestKnown));
   };
 
   const noDocuments = !documentsLoading && Array.isArray(documents) && documents.length === 0;
+  const showEmptyState = messages.length === 0 && historyReady;
 
   return (
     <>
@@ -485,7 +517,7 @@ export default function WorkspacePage() {
         </div>
 
         <div style={{ flex: 1, overflowY: "auto", padding: "26px 36px", display: "flex", flexDirection: "column", gap: 16 }}>
-          {messages.length === 0 && noDocuments && (
+          {showEmptyState && noDocuments && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ textAlign: "center", marginTop: 60 }}>
               <div style={{ width: 52, height: 52, borderRadius: 14, background: C.surface, border: `1px solid ${C.border}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 16px" }}>
                 <Inbox size={22} color={C.textMuted} />
@@ -500,7 +532,7 @@ export default function WorkspacePage() {
             </motion.div>
           )}
 
-          {messages.length === 0 && !noDocuments && (
+          {showEmptyState && !noDocuments && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ textAlign: "center", marginTop: 60 }}>
               <div style={{ width: 52, height: 52, borderRadius: 14, background: C.surface, border: `1px solid ${C.border}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 16px" }}>
                 <BookOpen size={22} color={C.textMuted} />
@@ -519,6 +551,31 @@ export default function WorkspacePage() {
                 ))}
               </div>
             </motion.div>
+          )}
+
+          {historyLoading && (
+            <div style={{ textAlign: "center", marginTop: 60, fontSize: 13, color: C.textMuted }}>Loading your saved conversation…</div>
+          )}
+
+          {historyError && !historyLoading && !hydrated && (
+            <div style={{ padding: "11px 15px", borderRadius: 10, background: C.redBg, border: `1px solid rgba(220,38,38,0.2)`, display: "flex", alignItems: "center", gap: 9, alignSelf: "flex-start" }}>
+              <AlertTriangle size={15} color={C.red} />
+              <span style={{ fontSize: 13, color: C.red }}>
+                {historyErrorObject instanceof Error ? historyErrorObject.message : "Could not load your saved conversation."}
+              </span>
+              <button
+                onClick={() => refetchHistory()}
+                disabled={historyRefetching}
+                style={{
+                  display: "flex", alignItems: "center", gap: 5,
+                  fontSize: 12, fontWeight: 700, color: C.red,
+                  background: "rgba(220,38,38,0.1)", border: "none",
+                  borderRadius: 7, padding: "5px 10px", cursor: "pointer", fontFamily: "inherit",
+                }}
+              >
+                <RotateCcw size={12} /> Retry
+              </button>
+            </div>
           )}
 
           {messages.map(msg => (
@@ -578,7 +635,7 @@ export default function WorkspacePage() {
               whileHover={{ scale: input.trim() && !generateMutation.isPending ? 1.07 : 1 }}
               whileTap={{ scale: 0.93 }}
               onClick={send}
-              disabled={!input.trim() || generateMutation.isPending}
+              disabled={!input.trim() || generateMutation.isPending || !historyReady}
               style={{
                 width: 48, height: 48, borderRadius: 11, flexShrink: 0,
                 background: input.trim() && !generateMutation.isPending ? "#111110" : "rgba(0,0,0,0.10)",
