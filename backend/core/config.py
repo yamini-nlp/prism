@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     otel_traces_enabled: bool = Field(default=False, alias="OTEL_TRACES_ENABLED")
     reranker_enabled: bool = Field(default=True, alias="RERANKER_ENABLED")
 
+    verifier_enabled: bool = Field(default=True, alias="VERIFIER_ENABLED")
+    verifier_model: str = Field(default="openai/gpt-oss-20b", alias="VERIFIER_MODEL")
+    verifier_max_claims: int = Field(default=8, alias="VERIFIER_MAX_CLAIMS")
+    verifier_deadline_seconds: float = Field(default=12.0, alias="VERIFIER_DEADLINE_SECONDS")
+    verifier_check_supported: bool = Field(default=False, alias="VERIFIER_CHECK_SUPPORTED")
+    verifier_min_confidence: float = Field(default=0.6, alias="VERIFIER_MIN_CONFIDENCE")
+
     @field_validator("database_url", mode="before")
     @classmethod
     def _normalize_database_url(cls, value: Optional[str]) -> Optional[str]:
