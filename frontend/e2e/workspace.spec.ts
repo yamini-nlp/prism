@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { API_BASE_URL, mockAuthenticatedSession, mockEmptyDocuments, mockHealth } from "./helpers/mock-api";
+import { API_BASE_URL, mockAuthenticatedSession, mockEmptyDocuments, mockEmptyGenerations, mockHealth } from "./helpers/mock-api";
 
 test.describe("workspace", () => {
   test("sending a message streams back a grounded answer", async ({ page }) => {
     await mockAuthenticatedSession(page);
     await mockHealth(page);
     await mockEmptyDocuments(page);
+    await mockEmptyGenerations(page);
 
     const sse =
       `event: retrieval\ndata: {"citations":[{"id":"c1","text":"RAG grounds answers in retrieved context.","source":"paper.pdf","score":0.92,"chunk_index":0}],"confidence_score":88}\n\n` +
@@ -39,6 +40,7 @@ test.describe("workspace", () => {
     await mockAuthenticatedSession(page);
     await mockHealth(page);
     await mockEmptyDocuments(page);
+    await mockEmptyGenerations(page);
 
     await page.route(`${API_BASE_URL}/api/v1/generate/`, async (route) => {
       await route.fulfill({ status: 500, contentType: "text/plain", body: "Internal Server Error" });
