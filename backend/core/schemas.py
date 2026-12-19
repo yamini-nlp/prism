@@ -1,7 +1,8 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from pydantic import BaseModel, ConfigDict, Field
+from core.llm_config import DEFAULT_MODEL, SUPPORTED_MODELS, TOP_K_DEFAULT, TOP_K_MAX, TOP_K_MIN
 
 
 class JobAcceptedResponse(BaseModel):
@@ -45,9 +46,34 @@ class GenerateRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
     query: str
-    top_k: int = Field(default=5, ge=1, le=20)
-    model: str = "openai/gpt-oss-120b"
+    top_k: int = Field(default=TOP_K_DEFAULT, ge=TOP_K_MIN, le=TOP_K_MAX)
+    model: str = DEFAULT_MODEL
     regenerate: bool = False
+
+    @field_validator("model")
+    @classmethod
+    def _model_must_be_supported(cls, value: str) -> str:
+        if value not in SUPPORTED_MODELS:
+            allowed = ", ".join(SUPPORTED_MODELS)
+            raise ValueError(f"Unsupported model. Choose one of: {allowed}")
+        return value
+
+
+class ModelOption(BaseModel):
+    id: str
+    label: str
+
+
+class TopKLimits(BaseModel):
+    min: int
+    max: int
+    default: int
+
+
+class GenerateOptionsResponse(BaseModel):
+    models: list[ModelOption]
+    default_model: str
+    top_k: TopKLimits
 
 
 class SummaryRequest(BaseModel):
@@ -85,16 +111,14 @@ class ClaimResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     claim: str
-    label: Literal["supported", "uncertain", "unsupported", "contradicted"]
+    label: str
     confidence: float = 0.0
     supporting_chunk: str | None = None
     source_chunk_index: int | None = None
-    verdict: Literal["supported", "contradicted", "insufficient", "conflicting"] | None = None
-    verification_method: Literal["lexical", "llm", "lexical_fallback"] = "lexical"
-    rationale: str | None = None
-    overlap_score: float | None = None
+    verdict: str | None = None
+    method: str | None = None
     contradicting_chunk: str | None = None
-    contradicting_chunk_index: int | None = None
+    note: str | None = None
 
 
 class VerifyResponse(BaseModel):
@@ -106,9 +130,9 @@ class VerifyResponse(BaseModel):
     unsupported_count: int
     uncertain_count: int = 0
     contradicted_count: int = 0
-    conflicting_count: int = 0
     unverifiable_count: int = 0
     grounding_score: float
+
 
 
 class GenerationVerificationSummary(BaseModel):
