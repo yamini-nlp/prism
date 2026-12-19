@@ -28,19 +28,17 @@ type Citation = {
   chunk_index: number;
 };
 
-type ClaimLabel = "supported" | "unsupported" | "uncertain" | "contradicted";
+type ClaimLabel = "supported" | "unsupported" | "uncertain";
 
 type GroundingClaim = {
   claim: string;
   label: string;
   confidence?: number;
   supporting_chunk?: string | null;
-  source_chunk_index?: number | null;
-  verdict?: "supported" | "contradicted" | "insufficient" | "conflicting" | null;
-  verification_method?: "lexical" | "llm" | "lexical_fallback";
-  rationale?: string | null;
   contradicting_chunk?: string | null;
-  contradicting_chunk_index?: number | null;
+  source_chunk_index?: number | null;
+  verdict?: string | null;
+  note?: string | null;
 };
 
 type GenerationRecord = {
@@ -58,34 +56,22 @@ const STATUS_CFG: Record<ClaimLabel, { color: string; bg: string; border: string
   supported: { color: C.green, bg: C.greenBg, border: "rgba(61,153,112,0.28)", icon: CheckCircle, label: "Supported" },
   uncertain: { color: C.orange, bg: C.orangeBg, border: "rgba(212,98,42,0.28)", icon: HelpCircle, label: "Uncertain" },
   unsupported: { color: C.red, bg: C.redBg, border: "rgba(220,38,38,0.28)", icon: XCircle, label: "Unsupported" },
-  contradicted: { color: C.red, bg: C.redBg, border: "rgba(220,38,38,0.28)", icon: XCircle, label: "Contradicted" },
 };
 
 function normalizeLabel(label: string): ClaimLabel {
-  if (label === "supported" || label === "uncertain" || label === "unsupported" || label === "contradicted") return label;
+  if (label === "supported" || label === "uncertain" || label === "unsupported") return label;
   return "unsupported";
 }
 
-function statusText(claim: GroundingClaim, label: ClaimLabel): string {
-  if (label === "uncertain") {
-    if (claim.verdict === "conflicting") return "Sources conflict";
-    if (claim.verdict === "insufficient") return "Unverifiable";
-  }
-  return STATUS_CFG[label].label;
-}
+const VERDICT_TEXT: Record<string, string> = {
+  contradicted: "Contradicted",
+  unverifiable: "Unverifiable",
+  conflicting: "Sources conflict",
+  ambiguous: "Too vague",
+};
 
-function statusNote(claim: GroundingClaim, label: ClaimLabel): string | null {
-  if (label === "uncertain" && claim.verdict === "conflicting") {
-    return "Your sources disagree on this claim, so it is not marked true or false.";
-  }
-  if (label === "uncertain" && claim.verdict === "insufficient") {
-    return "The sources do not contain enough evidence to confirm or refute this claim.";
-  }
-  if (label === "uncertain" && claim.verification_method === "lexical_fallback") {
-    return "The evidence check was unavailable, so this claim is left unresolved.";
-  }
-  if (label === "unsupported") return "No matching source span was found for this claim.";
-  return null;
+function statusText(claim: GroundingClaim, fallback: string): string {
+  return (claim.verdict && VERDICT_TEXT[claim.verdict]) || fallback;
 }
 
 function truncate(text: string, max: number): string {
@@ -152,8 +138,7 @@ export default function VerificationPage() {
 
   const supported = claims.filter(c => normalizeLabel(c.label) === "supported").length;
   const uncertain = claims.filter(c => normalizeLabel(c.label) === "uncertain").length;
-  const contradicted = claims.filter(c => normalizeLabel(c.label) === "contradicted").length;
-  const unsupported = claims.length - supported - uncertain - contradicted;
+  const unsupported = claims.length - supported - uncertain;
   const total = claims.length || 1;
   const groundingPct = Math.round((supported / total) * 100);
 
@@ -161,9 +146,9 @@ export default function VerificationPage() {
     router.push(`/library?doc=${encodeURIComponent(source)}`);
   };
 
-  const evidenceSourceFor = (index: number | null | undefined): Citation | null => {
-    if (!selected || index === null || index === undefined) return null;
-    return selected.citations[index] || null;
+  const evidenceSourceFor = (claim: GroundingClaim): Citation | null => {
+    if (!selected || claim.source_chunk_index === null || claim.source_chunk_index === undefined) return null;
+    return selected.citations[claim.source_chunk_index] || null;
   };
 
   if (phase === "loading") return <LoadingSkeleton />;
@@ -174,7 +159,7 @@ export default function VerificationPage() {
         <span style={{ ...S.tagIndigo, marginBottom: 12 }}>Verification</span>
         <h1 style={{ ...S.heading, fontSize: 34, marginTop: 10, marginBottom: 8 }}>Answer Verification</h1>
         <p style={{ color: C.textSec, fontSize: 14.5, marginBottom: 24, maxWidth: 640 }}>
-          Claim-by-claim grounding for a generated answer, with confidence scores and the exact source span backing each supported claim.
+          Claim-by-claim grounding for a generated answer, with source overlap scores and the exact source span backing each supported claim.
         </p>
 
         {phase === "error" && (
@@ -255,7 +240,7 @@ export default function VerificationPage() {
                     padding: 24,
                     marginBottom: 24,
                     display: "grid",
-                    gridTemplateColumns: "repeat(4, 1fr) auto",
+                    gridTemplateColumns: "1fr 1fr 1fr auto",
                     gap: 20,
                     alignItems: "center",
                   }}
@@ -268,7 +253,6 @@ export default function VerificationPage() {
                   {[
                     { label: "Supported", count: supported, color: C.green, bg: C.greenBg },
                     { label: "Uncertain", count: uncertain, color: C.orange, bg: C.orangeBg },
-                    { label: "Contradicted", count: contradicted, color: C.red, bg: C.redBg },
                     { label: "Unsupported", count: unsupported, color: C.red, bg: C.redBg },
                   ].map(x => (
                     <div key={x.label} style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -308,8 +292,7 @@ export default function VerificationPage() {
                 <div style={{ height: 6, borderRadius: 99, overflow: "hidden", background: "rgba(0,0,0,0.07)", display: "flex", marginBottom: 28, maxWidth: 720 }}>
                   <div style={{ width: `${(supported / total) * 100}%`, background: C.green }} />
                   <div style={{ width: `${(uncertain / total) * 100}%`, background: C.orange }} />
-                  <div style={{ width: `${(contradicted / total) * 100}%`, background: C.red }} />
-                  <div style={{ width: `${(unsupported / total) * 100}%`, background: C.red, opacity: 0.6 }} />
+                  <div style={{ width: `${(unsupported / total) * 100}%`, background: C.red }} />
                 </div>
 
                 <div style={{ ...S.label, marginBottom: 14 }}>Claim-by-Claim Analysis</div>
@@ -318,9 +301,7 @@ export default function VerificationPage() {
                     const label = normalizeLabel(claim.label);
                     const cfg = STATUS_CFG[label];
                     const Icon = cfg.icon;
-                    const evidenceSource = evidenceSourceFor(claim.source_chunk_index);
-                    const contradictingSource = evidenceSourceFor(claim.contradicting_chunk_index);
-                    const note = statusNote(claim, label);
+                    const evidenceSource = evidenceSourceFor(claim);
                     const confidence = typeof claim.confidence === "number" ? claim.confidence : 0;
 
                     return (
@@ -350,9 +331,9 @@ export default function VerificationPage() {
                                   border: `1px solid ${cfg.border}`,
                                 }}
                               >
-                                {statusText(claim, label)}
+                                {statusText(claim, cfg.label)}
                               </span>
-                              <ConfidenceBadge value={confidence} label="Confidence" size="sm" />
+                              <ConfidenceBadge value={confidence} label="Source overlap" size="sm" />
                             </div>
 
                             {evidenceSource && claim.supporting_chunk && (
@@ -375,35 +356,20 @@ export default function VerificationPage() {
                               </p>
                             )}
 
-                            {contradictingSource && claim.contradicting_chunk && (
-                              <div style={{ marginTop: 8 }}>
-                                <div style={{ fontSize: 10.5, fontWeight: 700, color: C.red, textTransform: "uppercase", letterSpacing: 0.3, marginBottom: 4 }}>
-                                  {label === "contradicted" ? "Contradicting evidence" : "Conflicting evidence"}
-                                </div>
-                                <EvidenceCard
-                                  title={contradictingSource.source}
-                                  meta={`Chunk #${contradictingSource.chunk_index}`}
-                                  score={contradictingSource.score}
-                                  scoreLabel="Relevance"
-                                  snippet={claim.contradicting_chunk}
-                                  quote
-                                  onJump={() => jumpToDocument(contradictingSource.source)}
-                                />
-                              </div>
-                            )}
-
-                            {!contradictingSource && claim.contradicting_chunk && (
-                              <p style={{ fontSize: 12.5, color: C.red, lineHeight: 1.55, marginTop: 6, fontStyle: "italic" }}>
-                                "{claim.contradicting_chunk}"
+                            {claim.verdict === "contradicted" && claim.contradicting_chunk && (
+                              <p style={{ fontSize: 12.5, color: C.textSec, lineHeight: 1.55, marginTop: 6, fontStyle: "italic" }}>
+                                Conflicting source text: "{claim.contradicting_chunk}"
                               </p>
                             )}
 
-                            {claim.rationale && (
-                              <p style={{ fontSize: 12, color: C.textSec, lineHeight: 1.5, marginTop: 6 }}>{claim.rationale}</p>
+                            {claim.note && (
+                              <p style={{ fontSize: 12, color: C.textMuted, marginTop: 6 }}>{claim.note}</p>
                             )}
 
-                            {note && (
-                              <p style={{ fontSize: 12, color: C.textMuted, marginTop: 6 }}>{note}</p>
+                            {label === "unsupported" && claim.verdict !== "contradicted" && !claim.note && (
+                              <p style={{ fontSize: 12, color: C.textMuted, marginTop: 6 }}>
+                                No matching source span was found for this claim.
+                              </p>
                             )}
                           </div>
                         </div>
