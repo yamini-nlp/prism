@@ -37,6 +37,7 @@ export const config = {
     "/workspace/:path*",
     "/source-trace/:path*",
     "/verification/:path*",
+    "/paper-summary/:path*",
     "/evaluation/:path*",
     "/settings/:path*",
   ],
