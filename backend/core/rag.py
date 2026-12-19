@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 import logging
@@ -113,6 +112,49 @@ def _error_payload(message: str, code: str) -> dict:
         "grounding": [],
         "error": {"code": code, "message": message},
     }
+
+
+async def persist_generation(
+    session_id: str,
+    query: str,
+    model: str,
+    answer: str,
+    confidence: float,
+    citations: list[dict],
+    hallucination_flags: list[str],
+    grounding: list[dict],
+) -> str | None:
+    stats = summarize_grounding(grounding)
+    try:
+        async with AsyncSessionLocal() as db:
+            await asyncio.wait_for(ensure_session(db, session_id), timeout=POST_PROCESS_TIMEOUT_SECONDS)
+            generation = Generation(
+                session_id=session_id,
+                query=query,
+                answer=answer,
+                model=model,
+                confidence_score=confidence,
+                citations=citations,
+                hallucination_flags=hallucination_flags,
+            )
+            db.add(generation)
+            await db.flush()
+            if grounding:
+                db.add(Verification(
+                    generation_id=generation.id,
+                    session_id=session_id,
+                    answer=answer,
+                    claims=grounding,
+                    total_claims=stats["total_claims"],
+                    supported_count=stats["supported_count"],
+                    unsupported_count=stats["unsupported_count"],
+                    grounding_score=stats["grounding_score"],
+                ))
+            await db.commit()
+            return str(generation.id)
+    except Exception:
+        logger.exception("failed to persist generation/verification", extra={"session_id": session_id})
+        return None
 
 
 async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = DEFAULT_MODEL):
@@ -291,36 +333,16 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
         grounding = []
 
     hallucination_flags = [g["claim"] for g in grounding if g["label"] == "unsupported"]
-    stats = summarize_grounding(grounding)
-
-    try:
-        async with AsyncSessionLocal() as db:
-            await asyncio.wait_for(ensure_session(db, session_id), timeout=POST_PROCESS_TIMEOUT_SECONDS)
-            generation = Generation(
-                session_id=session_id,
-                query=query,
-                answer=answer,
-                model=model,
-                confidence_score=confidence,
-                citations=citations,
-                hallucination_flags=hallucination_flags,
-            )
-            db.add(generation)
-            await db.flush()
-            if grounding:
-                db.add(Verification(
-                    generation_id=generation.id,
-                    session_id=session_id,
-                    answer=answer,
-                    claims=grounding,
-                    total_claims=stats["total_claims"],
-                    supported_count=stats["supported_count"],
-                    unsupported_count=stats["unsupported_count"],
-                    grounding_score=stats["grounding_score"],
-                ))
-            await db.commit()
-    except Exception:
-        logger.exception("failed to persist generation/verification", extra={"session_id": session_id})
+    generation_id = await persist_generation(
+        session_id=session_id,
+        query=query,
+        model=model,
+        answer=answer,
+        confidence=confidence,
+        citations=citations,
+        hallucination_flags=hallucination_flags,
+        grounding=grounding,
+    )
 
     yield _sse("done", {
         "answer": answer,
@@ -329,4 +351,5 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
         "hallucination_flags": hallucination_flags,
         "grounding": grounding,
         "abstained": abstained,
+        "generation_id": generation_id,
     })
