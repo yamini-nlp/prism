@@ -12,7 +12,7 @@ from fastapi import APIRouter, FastAPI, Depends, Request, Query, Response, Backg
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from routes import upload, ingest, retrieve, generate, summary, verify, analytics, auth as auth_routes
+from routes import upload, ingest, retrieve, generate, generations, summary, verify, analytics, auth as auth_routes
 from core import embedder
 from core.embedder import warm_models
 from core.auth import get_current_user, get_session_id
@@ -38,6 +38,7 @@ openapi_tags = [
     {"name": "ingest", "description": "Ingest raw text or a URL for asynchronous processing into the knowledge base."},
     {"name": "retrieve", "description": "Hybrid dense and lexical retrieval over ingested document chunks."},
     {"name": "generate", "description": "Streamed, retrieval-augmented answer generation with citations."},
+    {"name": "generations", "description": "Persisted chat history and claim-level grounding results for the authenticated user."},
     {"name": "summary", "description": "Structured summarization of a research document."},
     {"name": "verify", "description": "Claim-level grounding verification of a generated answer against context."},
     {"name": "jobs", "description": "Status polling for background ingestion jobs."},
@@ -261,6 +262,7 @@ api_v1.include_router(upload.router,   prefix="/upload",   tags=["upload"])
 api_v1.include_router(ingest.router,   prefix="/ingest",   tags=["ingest"])
 api_v1.include_router(retrieve.router, prefix="/retrieve", tags=["retrieve"])
 api_v1.include_router(generate.router, prefix="/generate", tags=["generate"])
+api_v1.include_router(generations.router, prefix="/generations", tags=["generations"])
 api_v1.include_router(summary.router,  prefix="/summary",  tags=["summary"])
 api_v1.include_router(verify.router,   prefix="/verify",   tags=["verify"])
 api_v1.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
@@ -402,7 +404,7 @@ def metrics():
     summary="Evaluation report",
     description="Return the most recent completed evaluation run.",
 )
-async def get_eval_report(db: AsyncSession = Depends(get_db)):
+async def get_eval_report(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     report = await eval_module.latest_eval_report(db)
     if report is None:
         raise NotFoundError("No evaluation has completed yet. Run one from the Evaluation page.")
