@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -16,8 +16,8 @@ import {
   ArrowRight,
   FileText,
 } from "lucide-react";
-import { getCurrentUser } from "@/lib/auth";
-import { conversationStorageKeyPrefix } from "@/lib/conversationStorage";
+import { useGenerations } from "@/lib/queries/generations";
+import type { PersistedGeneration } from "@/lib/api";
 
 type Citation = {
   id: string;
@@ -33,20 +33,14 @@ type GenerationRecord = {
   content: string;
   citations: Citation[];
   confidence?: number;
-  latency?: number;
+  createdAt: string;
 };
 
 type Phase = "loading" | "ready" | "empty" | "error";
 
-function tsFromId(id: string): number | null {
-  const numeric = id.endsWith("r") ? id.slice(0, -1) : id;
-  const n = Number(numeric);
-  return Number.isFinite(n) ? n : null;
-}
-
-function formatTimestamp(id: string): string | null {
-  const ms = tsFromId(id);
-  if (ms === null) return null;
+function formatTimestamp(iso: string): string | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
   try {
     return new Date(ms).toLocaleString(undefined, {
       month: "short",
@@ -65,51 +59,15 @@ function truncate(text: string, max: number): string {
   return trimmed.slice(0, max).trim() + "…";
 }
 
-function readGenerations(): GenerationRecord[] {
-  const prefix = conversationStorageKeyPrefix(getCurrentUser()?.id);
-  const seenIds = new Set<string>();
-  const records: GenerationRecord[] = [];
-
-  const keys: string[] = [];
-  for (let i = 0; i < window.localStorage.length; i++) {
-    const key = window.localStorage.key(i);
-    if (key && key.startsWith(prefix)) keys.push(key);
-  }
-
-  for (const key of keys) {
-    let parsed: unknown;
-    try {
-      const raw = window.localStorage.getItem(key);
-      if (!raw) continue;
-      parsed = JSON.parse(raw);
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(parsed)) continue;
-
-    for (const m of parsed) {
-      if (!m || typeof m !== "object") continue;
-      if (m.role !== "assistant") continue;
-      if (m.streaming || m.errored) continue;
-      if (typeof m.content !== "string" || !m.content.trim()) continue;
-
-      const id = String(m.id ?? "");
-      if (!id || seenIds.has(id)) continue;
-      seenIds.add(id);
-
-      records.push({
-        id,
-        query: typeof m.query === "string" ? m.query : "",
-        content: m.content,
-        citations: Array.isArray(m.citations) ? m.citations : [],
-        confidence: typeof m.confidence === "number" ? m.confidence : undefined,
-        latency: typeof m.latency === "number" ? m.latency : undefined,
-      });
-    }
-  }
-
-  records.sort((a, b) => (tsFromId(b.id) ?? 0) - (tsFromId(a.id) ?? 0));
-  return records;
+function toRecord(g: PersistedGeneration): GenerationRecord {
+  return {
+    id: g.id,
+    query: g.query,
+    content: g.answer,
+    citations: Array.isArray(g.citations) ? g.citations : [],
+    confidence: typeof g.confidence_score === "number" ? g.confidence_score : undefined,
+    createdAt: g.created_at,
+  };
 }
 
 function LoadingSkeleton() {
@@ -134,56 +92,47 @@ function LoadingSkeleton() {
 
 export default function SourceTracePage() {
   const router = useRouter();
-  const [phase, setPhase] = useState<Phase>("loading");
-  const [generations, setGenerations] = useState<GenerationRecord[]>([]);
+  const { data, isLoading, isError, error, refetch } = useGenerations();
   const [selectedId, setSelectedId] = useState<string>("");
   const [selectedChunkId, setSelectedChunkId] = useState<string>("");
-  const [errorMsg, setErrorMsg] = useState("");
   const pendingChunkRef = useRef<string | null>(null);
   const linkHandledRef = useRef(false);
 
-  const load = useCallback(() => {
-    setPhase("loading");
-    setErrorMsg("");
-    const timer = window.setTimeout(() => {
-      try {
-        const records = readGenerations();
-        setGenerations(records);
-        if (records.length === 0) {
-          setPhase("empty");
-        } else {
-          let linked: GenerationRecord | undefined;
-          let linkedChunk: string | null = null;
-          if (!linkHandledRef.current) {
-            linkHandledRef.current = true;
-            const params = new URLSearchParams(window.location.search);
-            const citationId = params.get("citation");
-            const source = params.get("source");
-            if (citationId) {
-              linked = records.find(r => r.citations.some(c => c.id === citationId && (!source || c.source === source)));
-              linkedChunk = linked ? citationId : null;
-            }
-          }
-          if (linked) {
-            pendingChunkRef.current = linkedChunk;
-            setSelectedId(linked.id);
-          } else {
-            setSelectedId(prev => (records.some(r => r.id === prev) ? prev : records[0].id));
-          }
-          setPhase("ready");
-        }
-      } catch (e: any) {
-        setErrorMsg(e?.message || "Could not read generation history from this browser.");
-        setPhase("error");
-      }
-    }, 260);
-    return () => window.clearTimeout(timer);
-  }, []);
+  const generations = useMemo(
+    () => (data ?? []).filter(g => g.answer.trim()).map(toRecord),
+    [data]
+  );
+
+  const phase: Phase = isLoading
+    ? "loading"
+    : isError && !data
+      ? "error"
+      : generations.length === 0
+        ? "empty"
+        : "ready";
+  const errorMsg = isError ? (error instanceof Error ? error.message : "Could not load generation history from the server.") : "";
+  const load = () => {
+    refetch();
+  };
 
   useEffect(() => {
-    const cancel = load();
-    return cancel;
-  }, [load]);
+    if (generations.length === 0) return;
+    if (!linkHandledRef.current) {
+      linkHandledRef.current = true;
+      const params = new URLSearchParams(window.location.search);
+      const citationId = params.get("citation");
+      const source = params.get("source");
+      if (citationId) {
+        const linked = generations.find(r => r.citations.some(c => c.id === citationId && (!source || c.source === source)));
+        if (linked) {
+          pendingChunkRef.current = citationId;
+          setSelectedId(linked.id);
+          return;
+        }
+      }
+    }
+    setSelectedId(prev => (generations.some(r => r.id === prev) ? prev : generations[0].id));
+  }, [generations]);
 
   const selected = generations.find(g => g.id === selectedId) || null;
   const results = selected?.citations ?? [];
@@ -377,10 +326,10 @@ export default function SourceTracePage() {
                       {results.findIndex(r => r.id === selectedChunk.id) + 1} of {results.length}
                     </span>
                   </div>
-                  {selected && formatTimestamp(selected.id) && (
+                  {selected && formatTimestamp(selected.createdAt) && (
                     <div style={{ display: "flex", justifyContent: "space-between", marginTop: 9, fontSize: 12.5 }}>
                       <span style={{ color: C.textSec }}>Generated</span>
-                      <span style={{ fontWeight: 600, color: C.text }}>{formatTimestamp(selected.id)}</span>
+                      <span style={{ fontWeight: 600, color: C.text }}>{formatTimestamp(selected.createdAt)}</span>
                     </div>
                   )}
                 </div>
