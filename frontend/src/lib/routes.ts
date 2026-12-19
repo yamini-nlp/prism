@@ -5,6 +5,7 @@ export const PROTECTED_PREFIXES = [
   "/workspace",
   "/source-trace",
   "/verification",
+  "/paper-summary",
   "/evaluation",
   "/settings",
 ] as const;
