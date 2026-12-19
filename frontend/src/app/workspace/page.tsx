@@ -9,6 +9,8 @@ import { useDocuments } from "@/lib/queries/documents";
 import CitationPopover, { type Citation } from "@/components/CitationPopover";
 import { getCurrentUser } from "@/lib/auth";
 import { conversationResetStorageKey, queryLogStorageKey } from "@/lib/conversationStorage";
+import { useGenerationSettings } from "@/lib/useGenerationSettings";
+import { modelLabel } from "@/lib/generationSettings";
 import {
   Send, Loader2, BookOpen, CheckCircle, AlertTriangle, ChevronDown, ChevronUp,
   RefreshCw, MessageSquarePlus, Inbox, RotateCcw,
@@ -17,11 +19,11 @@ import Link from "next/link";
 
 type GroundingClaim = {
   claim: string;
-  label: "supported" | "uncertain" | "unsupported" | "contradicted";
+  label: "supported" | "uncertain" | "unsupported";
+  verdict?: "supported" | "contradicted" | "unverifiable" | "conflicting" | "ambiguous" | "uncertain";
   confidence: number;
   supporting_chunk: string | null;
-  verdict?: "supported" | "contradicted" | "insufficient" | "conflicting" | null;
-  rationale?: string | null;
+  note?: string | null;
 };
 type Message = {
   id: string;
@@ -36,9 +38,6 @@ type Message = {
   streaming?: boolean;
   errored?: boolean;
 };
-
-const DEFAULT_MODEL = "openai/gpt-oss-120b";
-const SETTINGS = { model: DEFAULT_MODEL, topK: 5 };
 
 function logQuery(confidence: number, latency: number) {
   if (typeof window === "undefined") return;
@@ -92,11 +91,6 @@ function messagesFromGenerations(generations: PersistedGeneration[], resetAt: nu
   }
   return messages;
 }
-
-const MODEL_NAMES: Record<string, string> = {
-  "openai/gpt-oss-120b": "GPT-OSS 120B",
-  "openai/gpt-oss-20b":  "GPT-OSS 20B",
-};
 
 const SUGGESTIONS = [
   "What are the main findings?",
@@ -183,23 +177,24 @@ function CitationCard({ c }: { c: Citation }) {
   );
 }
 
-function groundingStatusText(g: GroundingClaim): string {
-  if (g.label === "supported") return "Supported";
-  if (g.label === "contradicted") return "Contradicted";
-  if (g.label === "uncertain") {
-    if (g.verdict === "conflicting") return "Sources conflict";
-    if (g.verdict === "insufficient") return "Unverifiable";
-    return "Uncertain";
-  }
-  return "Unsupported";
-}
+const VERDICT_TEXT: Record<string, string> = {
+  supported: "Supported",
+  contradicted: "Contradicted by sources",
+  unverifiable: "Not verifiable from sources",
+  conflicting: "Sources conflict",
+  ambiguous: "Too vague to verify",
+  uncertain: "Uncertain",
+};
 
 function GroundingBadge({ g }: { g: GroundingClaim }) {
   const supported = g.label === "supported";
-  const failed = g.label === "contradicted" || g.label === "unsupported";
-  const color = supported ? C.green : failed ? C.red : C.orange;
-  const bg = supported ? "rgba(22,163,74,0.08)" : failed ? "rgba(220,38,38,0.08)" : "rgba(234,88,12,0.08)";
-  const border = supported ? "rgba(22,163,74,0.2)" : failed ? "rgba(220,38,38,0.2)" : "rgba(234,88,12,0.2)";
+  const contradicted = g.verdict === "contradicted";
+  const color = supported ? C.green : contradicted ? C.red : C.orange;
+  const bg = supported ? "rgba(22,163,74,0.08)" : contradicted ? "rgba(220,38,38,0.08)" : "rgba(234,88,12,0.08)";
+  const border = supported ? "rgba(22,163,74,0.2)" : contradicted ? "rgba(220,38,38,0.2)" : "rgba(234,88,12,0.2)";
+  const statusText = g.verdict && VERDICT_TEXT[g.verdict]
+    ? VERDICT_TEXT[g.verdict]
+    : g.label === "supported" ? "Supported" : g.label === "uncertain" ? "Uncertain" : "Unsupported";
   return (
     <div style={{
       display: "flex", alignItems: "flex-start", gap: 8,
@@ -211,13 +206,11 @@ function GroundingBadge({ g }: { g: GroundingClaim }) {
         <p style={{ fontSize: 12.5, color: C.textSec, lineHeight: 1.5, margin: 0 }}>{g.claim}</p>
         <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ fontSize: 10.5, fontWeight: 700, color, textTransform: "uppercase", letterSpacing: 0.3 }}>
-            {groundingStatusText(g)}
+            {statusText}
           </span>
-          <span style={{ fontSize: 10.5, color: C.textMuted }}>{g.confidence}% confidence</span>
+          <span style={{ fontSize: 10.5, color: C.textMuted }}>{Math.round(g.confidence)}% source overlap</span>
         </div>
-        {g.rationale && !supported && (
-          <p style={{ fontSize: 11.5, color: C.textMuted, lineHeight: 1.45, margin: "4px 0 0" }}>{g.rationale}</p>
-        )}
+        {g.note && <p style={{ fontSize: 11, color: C.textMuted, margin: "4px 0 0", lineHeight: 1.45 }}>{g.note}</p>}
       </div>
     </div>
   );
@@ -251,13 +244,13 @@ function AiMessage({ msg, onRegenerate, canRegenerate }: { msg: Message; onRegen
             )}
           </>
         )}
-        {msg.confidence !== undefined && (
+        {msg.confidence !== undefined && !msg.streaming && (
           <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 9 }}>
             <span style={{ fontSize: 11, color: C.textMuted, fontWeight: 600 }}>Confidence</span>
             <div style={{ ...S.cbarWrap, flex: 1 }}>
-              <div style={{ ...S.cbarFill, width: `${msg.confidence}%` }} />
+              <div style={{ ...S.cbarFill, width: `${Math.max(0, Math.min(msg.confidence, 100))}%` }} />
             </div>
-            <span style={{ fontSize: 12, fontWeight: 700, color: C.textSec }}>{msg.confidence}%</span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: C.textSec }}>{Math.round(msg.confidence)}%</span>
           </div>
         )}
         {msg.latency !== undefined && (
@@ -366,7 +359,8 @@ export default function WorkspacePage() {
   const [input,    setInput]    = useState("");
   const [error,    setError]    = useState("");
   const [lastQuery, setLastQuery] = useState<string | null>(null);
-  const settings = SETTINGS;
+  const generationSettings = useGenerationSettings();
+  const settings = generationSettings.settings;
   const [hydrated, setHydrated] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const hydratedRef = useRef(false);
@@ -399,6 +393,11 @@ export default function WorkspacePage() {
   }, [messages, generateMutation.isPending]);
 
   const runGeneration = useCallback((query: string, assistantId: string, regenerate = false) => {
+    if (!settings) {
+      setMessages(m => m.map(msg => msg.id === assistantId ? { ...msg, streaming: false, errored: true } : msg));
+      setError("Model settings are still loading. Please try again in a moment.");
+      return;
+    }
     const t0 = Date.now();
     setError("");
     setLastQuery(query);
@@ -414,7 +413,6 @@ export default function WorkspacePage() {
             setMessages(m => m.map(msg => msg.id === assistantId ? {
               ...msg,
               citations: data.citations,
-              confidence: data.confidence_score,
             } : msg));
           } else if (event === "token") {
             setMessages(m => m.map(msg => msg.id === assistantId ? {
@@ -452,10 +450,12 @@ export default function WorkspacePage() {
         },
       }
     );
-  }, [generateMutation, settings.model, settings.topK]);
+  }, [generateMutation, settings]);
+
+  const settingsReady = generationSettings.status === "ready";
 
   const send = () => {
-    if (!input.trim() || generateMutation.isPending || !historyReady) return;
+    if (!input.trim() || generateMutation.isPending || !historyReady || !settingsReady) return;
     const q = input.trim();
     setInput(""); setError("");
     setMessages(m => [...m, { id: Date.now().toString(), role: "user", content: q }]);
@@ -467,7 +467,7 @@ export default function WorkspacePage() {
   };
 
   const regenerate = (assistantId: string) => {
-    if (generateMutation.isPending) return;
+    if (generateMutation.isPending || !settingsReady) return;
     const target = messages.find(m => m.id === assistantId);
     if (!target || !target.query) return;
     setMessages(m => m.map(msg => msg.id === assistantId ? {
@@ -485,7 +485,7 @@ export default function WorkspacePage() {
   };
 
   const retryLast = () => {
-    if (!lastQuery || generateMutation.isPending) return;
+    if (!lastQuery || generateMutation.isPending || !settingsReady) return;
     const failing = [...messages].reverse().find(m => m.role === "assistant" && m.errored);
     if (failing) {
       regenerate(failing.id);
@@ -523,8 +523,20 @@ export default function WorkspacePage() {
               <h1 style={{ ...S.heading, fontSize: 26, marginTop: 8 }}>Query your research</h1>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div style={{ fontSize: 12, color: C.textMuted }}>
-                Using <strong style={{ color: C.text }}>{MODEL_NAMES[settings.model] || settings.model}</strong> · Top-{settings.topK}
+              <div style={{ fontSize: 12, color: C.textMuted, display: "flex", alignItems: "center", gap: 6 }}>
+                {generationSettings.status === "ready" && settings ? (
+                  <>
+                    Using <strong style={{ color: C.text }}>{modelLabel(settings.model, generationSettings.options)}</strong> · Top-{settings.topK}
+                  </>
+                ) : generationSettings.status === "error" ? (
+                  <span style={{ color: C.red }}>Model settings unavailable</span>
+                ) : (
+                  <>
+                    <Loader2 size={12} className="animate-spin" /> Loading model settings…
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <Link href="/settings" style={{ color: C.accent, textDecoration: "none", fontWeight: 600 }}>Change</Link>
               </div>
               <button
                 onClick={newConversation}
@@ -599,6 +611,27 @@ export default function WorkspacePage() {
             </div>
           )}
 
+          {generationSettings.status === "error" && (
+            <div role="alert" style={{ padding: "11px 15px", borderRadius: 10, background: C.redBg, border: `1px solid rgba(220,38,38,0.2)`, display: "flex", alignItems: "center", gap: 9, alignSelf: "flex-start" }}>
+              <AlertTriangle size={15} color={C.red} />
+              <span style={{ fontSize: 13, color: C.red }}>
+                {generationSettings.error?.message || "Could not load the available models."} Questions are paused until settings load.
+              </span>
+              <button
+                onClick={generationSettings.refetch}
+                disabled={generationSettings.isRefetching}
+                style={{
+                  display: "flex", alignItems: "center", gap: 5,
+                  fontSize: 12, fontWeight: 700, color: C.red,
+                  background: "rgba(220,38,38,0.1)", border: "none",
+                  borderRadius: 7, padding: "5px 10px", cursor: "pointer", fontFamily: "inherit",
+                }}
+              >
+                <RotateCcw size={12} /> Retry
+              </button>
+            </div>
+          )}
+
           {messages.map(msg => (
             <div key={msg.id} style={{ display: "flex", justifyContent: msg.role === "user" ? "flex-end" : "flex-start" }}>
               {msg.role === "user" ? (
@@ -609,7 +642,7 @@ export default function WorkspacePage() {
                 }}>
                   {msg.content}
                 </motion.div>
-              ) : <AiMessage msg={msg} onRegenerate={regenerate} canRegenerate={!generateMutation.isPending} />}
+              ) : <AiMessage msg={msg} onRegenerate={regenerate} canRegenerate={!generateMutation.isPending && settingsReady} />}
             </div>
           ))}
 
@@ -656,7 +689,7 @@ export default function WorkspacePage() {
               whileHover={{ scale: input.trim() && !generateMutation.isPending ? 1.07 : 1 }}
               whileTap={{ scale: 0.93 }}
               onClick={send}
-              disabled={!input.trim() || generateMutation.isPending || !historyReady}
+              disabled={!input.trim() || generateMutation.isPending || !historyReady || !settingsReady}
               style={{
                 width: 48, height: 48, borderRadius: 11, flexShrink: 0,
                 background: input.trim() && !generateMutation.isPending ? "#111110" : "rgba(0,0,0,0.10)",
