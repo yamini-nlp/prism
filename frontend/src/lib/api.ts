@@ -210,7 +210,6 @@ export interface GenerateRequestBody {
   query: string;
   top_k: number;
   model?: string;
-  verify?: boolean;
   regenerate?: boolean;
 }
 
@@ -504,22 +503,37 @@ export async function resetDocuments(): Promise<ResetResponse> {
   return res.json();
 }
 
+export type VerificationLabel = "supported" | "uncertain" | "unsupported";
+
 export interface VerificationClaim {
   claim: string;
-  status: "grounded" | "partial" | "ungrounded";
-  source: string | null;
-  explanation: string;
+  label: VerificationLabel;
+  confidence: number;
+  supporting_chunk: string | null;
+  source_chunk_index: number | null;
 }
 
 export interface VerificationResponse {
-  claim_analysis: VerificationClaim[];
+  claims: VerificationClaim[];
+  total_claims: number;
+  supported_count: number;
+  uncertain_count: number;
+  unsupported_count: number;
+  grounding_score: number;
 }
 
-export async function verifyClaims(answer: string, topK = 5): Promise<VerificationResponse> {
-  const res = await apiFetch("/generate/", {
+export async function verifyClaims(answer: string, contextChunks: string[]): Promise<VerificationResponse> {
+  const chunks = contextChunks.map((chunk) => chunk.trim()).filter(Boolean);
+  if (!answer.trim()) {
+    throw new ApiError(422, "validation_error", "Enter an answer to verify.", null, null);
+  }
+  if (chunks.length === 0) {
+    throw new ApiError(422, "validation_error", "Provide at least one context passage to verify the answer against.", null, null);
+  }
+  const res = await apiFetch("/verify/", {
     method: "POST",
     headers: buildHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ query: answer, top_k: topK, verify: true }),
+    body: JSON.stringify({ answer, context_chunks: chunks }),
   });
   return res.json();
 }
