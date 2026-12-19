@@ -1,14 +1,42 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { streamGenerate, fetchEvalReport, fetchEvalStatus, runEvalReport, type GenerateRequestBody, type EvalReportResponse, type EvalStatusResponse, type UploadJobResponse } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  streamGenerate,
+  fetchEvalReport,
+  fetchEvalStatus,
+  runEvalReport,
+  fetchGenerations,
+  type GenerateRequestBody,
+  type EvalReportResponse,
+  type EvalStatusResponse,
+  type PersistedGeneration,
+  type UploadJobResponse,
+} from "@/lib/api";
 
 export interface GenerateVariables extends GenerateRequestBody {
   onEvent: (event: string, data: any) => void;
   signal?: AbortSignal;
 }
 
+export const generationsQueryKey = ["generations"] as const;
+
+export const GENERATIONS_PAGE_LIMIT = 100;
+
 export function useGenerate() {
+  const queryClient = useQueryClient();
   return useMutation<void, Error, GenerateVariables>({
     mutationFn: ({ onEvent, signal, ...body }) => streamGenerate(body, onEvent, signal),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: generationsQueryKey });
+    },
+  });
+}
+
+export function useGenerations() {
+  return useQuery<PersistedGeneration[]>({
+    queryKey: generationsQueryKey,
+    queryFn: () => fetchGenerations({ limit: GENERATIONS_PAGE_LIMIT }),
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 
