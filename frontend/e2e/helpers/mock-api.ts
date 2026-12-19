@@ -38,6 +38,25 @@ export async function mockEmptyGenerations(page: Page) {
   });
 }
 
+export const GENERATE_OPTIONS = {
+  models: [
+    { id: "openai/gpt-oss-120b", label: "GPT-OSS 120B" },
+    { id: "openai/gpt-oss-20b", label: "GPT-OSS 20B" },
+  ],
+  default_model: "openai/gpt-oss-120b",
+  top_k: { min: 1, max: 20, default: 5 },
+};
+
+export async function mockGenerateOptions(page: Page) {
+  await page.route(`${API_BASE_URL}/api/v1/generate/options`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(GENERATE_OPTIONS),
+    });
+  });
+}
+
 export async function mockAnalyticsSummary(page: Page) {
   await page.route(`${API_BASE_URL}/api/v1/analytics/summary`, async (route) => {
     await route.fulfill({
