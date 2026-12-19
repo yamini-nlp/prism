@@ -1,3 +1,5 @@
+from datetime import datetime
+from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -97,3 +99,26 @@ class VerifyResponse(BaseModel):
     unsupported_count: int
     uncertain_count: int = 0
     grounding_score: float
+
+
+
+class GenerationVerificationSummary(BaseModel):
+    id: str
+    total_claims: int
+    supported_count: int
+    unsupported_count: int
+    grounding_score: float
+    created_at: datetime
+
+
+class GenerationRecordResponse(BaseModel):
+    id: str
+    query: str
+    answer: str
+    model: str
+    confidence_score: float
+    citations: list[dict[str, Any]]
+    hallucination_flags: list[str]
+    grounding: list[dict[str, Any]]
+    verification: GenerationVerificationSummary | None
+    created_at: datetime
