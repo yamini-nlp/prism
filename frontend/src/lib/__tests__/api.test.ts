@@ -16,6 +16,8 @@ import {
   fetchDocuments,
   fetchDocumentsList,
   deleteDocument,
+  fetchGenerations,
+  fetchGeneration,
   fetchJobStatus,
   uploadFile,
   uploadFileWithProgress,
@@ -565,5 +567,64 @@ describe("streamGenerate", () => {
   it("throws when the response is not ok", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 500 })));
     await expect(streamGenerate({ query: "hi", top_k: 5 }, vi.fn())).rejects.toThrow("Request failed with status 500");
+  });
+});
+
+
+describe("fetchGenerations", () => {
+  const record = {
+    id: "g1",
+    query: "What is a qubit?",
+    answer: "A qubit is a two-state quantum system.",
+    model: "openai/gpt-oss-120b",
+    confidence_score: 91,
+    citations: [{ id: "c1", text: "chunk", source: "qc.txt", score: 0.9, chunk_index: 0 }],
+    hallucination_flags: [],
+    grounding: [{ claim: "A qubit is a two-state system.", label: "supported", confidence: 90, supporting_chunk: "chunk", source_chunk_index: 0 }],
+    verification: null,
+    created_at: "2026-12-19T09:00:00+00:00",
+  };
+
+  it("requests the persisted generations with pagination params and the bearer token", async () => {
+    mockedGetAccessToken.mockReturnValue("tok");
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([record]));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchGenerations({ limit: 100, offset: 0 })).resolves.toEqual([record]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8000/api/v1/generations/?limit=100&offset=0",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer tok" }) })
+    );
+  });
+
+  it("requests the list without a query string by default", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([]));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchGenerations();
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8000/api/v1/generations/", expect.anything());
+  });
+
+  it("fetches a single generation by id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(record));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchGeneration("g1")).resolves.toEqual(record);
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8000/api/v1/generations/g1", expect.anything());
+  });
+
+  it("throws on a failed request", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(errorResponse(404, { error: { code: "not_found", message: "Missing" } })));
+    await expect(fetchGeneration("missing")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("fetchEvalReport authentication", () => {
+  it("sends the bearer token with the evaluation report request", async () => {
+    mockedGetAccessToken.mockReturnValue("tok");
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ content: "", generated_at: "", metrics: {}, cases: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchEvalReport();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8000/eval-report",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer tok" }) })
+    );
   });
 });
