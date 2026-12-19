@@ -464,17 +464,77 @@ describe("resetDocuments", () => {
 });
 
 describe("verifyClaims", () => {
-  it("posts the answer for verification and returns claim analysis", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ claim_analysis: [] }));
+  const verification = {
+    claims: [
+      { claim: "The Roman Empire peaked under Trajan.", label: "supported", confidence: 100, supporting_chunk: "Under Trajan the empire peaked.", source_chunk_index: 0 },
+    ],
+    total_claims: 1,
+    supported_count: 1,
+    uncertain_count: 0,
+    unsupported_count: 0,
+    grounding_score: 100,
+  };
+
+  it("posts the answer and context chunks to /verify/ and returns the verification result", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(verification));
     vi.stubGlobal("fetch", fetchMock);
-    await expect(verifyClaims("The answer", 3)).resolves.toEqual({ claim_analysis: [] });
+    mockedGetAccessToken.mockReturnValue("token-123");
+
+    await expect(verifyClaims("The answer", ["Chunk one", "Chunk two"])).resolves.toEqual(verification);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/verify/");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ "Content-Type": "application/json", Authorization: "Bearer token-123" });
+    expect(JSON.parse(init.body)).toEqual({ answer: "The answer", context_chunks: ["Chunk one", "Chunk two"] });
+  });
+
+  it("drops blank context chunks before sending", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(verification));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await verifyClaims("The answer", ["  ", "Chunk one", ""]);
+
     const [, init] = fetchMock.mock.calls[0];
-    expect(JSON.parse(init.body)).toEqual({ query: "The answer", top_k: 3, verify: true });
+    expect(JSON.parse(init.body).context_chunks).toEqual(["Chunk one"]);
+  });
+
+  it("rejects a blank answer without calling the server", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(verifyClaims("   ", ["Chunk one"])).rejects.toMatchObject({ code: "validation_error", status: 422 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects when there is no context to verify against without calling the server", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(verifyClaims("The answer", [])).rejects.toMatchObject({ code: "validation_error", status: 422 });
+    await expect(verifyClaims("The answer", ["  "])).rejects.toMatchObject({ code: "validation_error", status: 422 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("surfaces the server's validation error envelope", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        errorResponse(422, { error: { code: "validation_error", message: "Request validation failed.", request_id: "req-9", details: { errors: [] } } })
+      )
+    );
+
+    await expect(verifyClaims("The answer", ["Chunk one"])).rejects.toMatchObject({
+      status: 422,
+      code: "validation_error",
+      message: "Request validation failed.",
+      requestId: "req-9",
+    });
   });
 
   it("throws on a failed request", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(errorResponse(500, { error: { code: "server_error", message: "Boom" } })));
-    await expect(verifyClaims("The answer")).rejects.toBeInstanceOf(ApiError);
+    await expect(verifyClaims("The answer", ["Chunk one"])).rejects.toBeInstanceOf(ApiError);
   });
 });
 
