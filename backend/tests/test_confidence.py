@@ -31,6 +31,9 @@ SUPPORTED = claim("supported", 100.0)
 UNSUPPORTED = claim("unsupported", 12.0)
 
 
+# --- retrieval-only (no answer yet) -------------------------------------------------
+
+
 def test_no_chunks_gives_zero_confidence():
     assert compute_confidence([]) == 0.0
     assert compute_confidence([], [SUPPORTED]) == 0.0
@@ -196,6 +199,9 @@ def test_supported_answer_from_weakly_retrieved_chunk_is_capped_by_relevance():
     assert value == 30.0
 
 
+# --- end to end through stream_rag --------------------------------------------------
+
+
 def parse_sse(raw_events):
     parsed = []
     for raw in raw_events:
@@ -273,10 +279,10 @@ async def test_stream_abstention_still_reports_zero_confidence(pipeline):
 
 
 async def test_stream_falls_back_to_retrieval_confidence_when_verification_fails(pipeline, monkeypatch):
-    def broken_verifier(claims, chunk_texts):
+    async def broken_verifier(claims, chunk_texts, **kwargs):
         raise RuntimeError("verifier unavailable")
 
-    monkeypatch.setattr(rag, "verify_claims", broken_verifier)
+    monkeypatch.setattr(rag, "verify_claims_with_evidence", broken_verifier)
     _, done = await run_pipeline(
         pipeline, "Qubits can exist in a superposition of both zero and one simultaneously [1]."
     )
