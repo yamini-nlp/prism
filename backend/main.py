@@ -8,9 +8,13 @@ from datetime import datetime
 from typing import Optional
 from alembic import command
 from alembic.config import Config as AlembicConfig
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from fastapi import APIRouter, FastAPI, Depends, Request, Query, Response, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 from routes import upload, ingest, retrieve, generate, generations, summary, verify, analytics, auth as auth_routes
 from core import embedder
@@ -19,7 +23,7 @@ from core.auth import get_current_user, get_session_id
 from core.models import User
 from core.limiter import limiter
 from core.jobs import get_job, cancel_job, create_job, job_belongs_to_session
-from core.db import get_db
+from core.db import get_db, engine
 from core.config import settings
 from core.security import decode_token
 from core.logging_config import setup_logging, log_request
@@ -29,6 +33,10 @@ from core.errors import NotFoundError, register_exception_handlers
 from eval import evaluate as eval_module
 
 API_VERSION = "1.0.0"
+
+MIGRATION_ADVISORY_LOCK_ID = 7274301001
+MIN_REDACTED_SECRET_LENGTH = 3
+_URL_CREDENTIALS_RE = re.compile(r"://[^/\s@]*@")
 
 NO_TIMEOUT_PATH_PREFIXES = ("/api/v1/generate",)
 
@@ -224,21 +232,78 @@ app.add_middleware(
 )
 
 
-def _run_migrations_sync() -> None:
+class MigrationError(RuntimeError):
+    pass
+
+
+def _alembic_config() -> AlembicConfig:
     backend_dir = Path(__file__).resolve().parent
     alembic_cfg = AlembicConfig(str(backend_dir / "alembic.ini"))
     alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    command.upgrade(alembic_cfg, "head")
+    return alembic_cfg
+
+
+def _run_migrations_sync() -> None:
+    command.upgrade(_alembic_config(), "head")
+
+
+def _redact(message: str) -> str:
+    redacted = message
+    secrets = [settings.database_url]
+    try:
+        password = make_url(settings.database_url).password
+    except Exception:
+        password = None
+    if password and len(password) >= MIN_REDACTED_SECRET_LENGTH:
+        secrets.append(password)
+    for secret in secrets:
+        if secret:
+            redacted = redacted.replace(secret, "***")
+    redacted = _URL_CREDENTIALS_RE.sub("://***@", redacted)
+    return " ".join(redacted.split())[:600]
+
+
+def _migration_failure_message(reason: str) -> str:
+    return (
+        f"Startup aborted: database migrations failed. Reason: {reason}. "
+        "The application will not start until this is fixed. The startup check only upgrades the schema and never deletes data. "
+        "What to do: (1) confirm DATABASE_URL points to the correct, reachable database; "
+        "(2) from the backend folder run 'alembic upgrade head' to see the full error; "
+        "(3) if this database already has the tables but was created before migrations were introduced, run 'alembic stamp head' once and restart; "
+        "(4) if the database is slow to wake up, raise MIGRATION_TIMEOUT_SECONDS."
+    )
+
+
+async def _current_and_head_revisions(connection) -> tuple[Optional[str], Optional[str]]:
+    head = ScriptDirectory.from_config(_alembic_config()).get_current_head()
+    current = await connection.run_sync(lambda sync_conn: MigrationContext.configure(sync_conn).get_current_revision())
+    return current, head
+
+
+async def _run_startup_migrations() -> str:
+    async with engine.begin() as connection:
+        await connection.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": MIGRATION_ADVISORY_LOCK_ID})
+        current, head = await _current_and_head_revisions(connection)
+        if current == head:
+            return f"schema already at revision {head}; nothing to apply"
+        await asyncio.to_thread(_run_migrations_sync)
+        return f"schema upgraded from {current or 'empty database'} to {head}"
 
 
 @app.on_event("startup")
 async def apply_database_migrations() -> None:
+    timeout = settings.migration_timeout_seconds
     try:
-        await asyncio.wait_for(asyncio.to_thread(_run_migrations_sync), timeout=20)
+        outcome = await asyncio.wait_for(_run_startup_migrations(), timeout=timeout)
     except asyncio.TimeoutError:
-        logger.error("Database migration timed out after 20s; continuing startup without applying migrations.")
+        reason = f"timed out after {timeout:g} seconds"
     except Exception as exc:
-        logger.error(f"Database migration failed on startup: {exc}")
+        reason = _redact(f"{exc.__class__.__name__}: {exc}")
+    else:
+        logger.info(f"Database migrations checked: {outcome}")
+        return
+    logger.critical(f"Database migration failed on startup: {reason}")
+    raise MigrationError(_migration_failure_message(reason))
 
 
 async def _warm_ml_models_background() -> None:
