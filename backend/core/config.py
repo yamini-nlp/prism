@@ -36,13 +36,7 @@ class Settings(BaseSettings):
     otel_exporter_otlp_insecure: bool = Field(default=True, alias="OTEL_EXPORTER_OTLP_INSECURE")
     otel_traces_enabled: bool = Field(default=False, alias="OTEL_TRACES_ENABLED")
     reranker_enabled: bool = Field(default=True, alias="RERANKER_ENABLED")
-
-    verifier_enabled: bool = Field(default=True, alias="VERIFIER_ENABLED")
-    verifier_model: str = Field(default="openai/gpt-oss-20b", alias="VERIFIER_MODEL")
-    verifier_max_claims: int = Field(default=8, alias="VERIFIER_MAX_CLAIMS")
-    verifier_deadline_seconds: float = Field(default=12.0, alias="VERIFIER_DEADLINE_SECONDS")
-    verifier_check_supported: bool = Field(default=False, alias="VERIFIER_CHECK_SUPPORTED")
-    verifier_min_confidence: float = Field(default=0.6, alias="VERIFIER_MIN_CONFIDENCE")
+    migration_timeout_seconds: float = Field(default=60.0, gt=0, alias="MIGRATION_TIMEOUT_SECONDS")
 
     @field_validator("database_url", mode="before")
     @classmethod
