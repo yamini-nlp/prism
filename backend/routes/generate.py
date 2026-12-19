@@ -3,7 +3,7 @@ import json
 import logging
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import StreamingResponse
-from core.rag import stream_rag
+from core.rag import stream_rag, persist_generation
 from core.auth import get_current_user, get_session_id
 from core.models import User
 from core.limiter import limiter, GENERATE_RATE_LIMIT
@@ -38,13 +38,25 @@ def _extract_done_payload(sse_event: str):
             return json.loads(line[len("data: "):])
     return None
 
-async def _cached_stream(cached_result: dict):
+async def _cached_stream(cached_result: dict, session_id: str, query: str, model: str):
     yield _sse("retrieval", {
         "citations": cached_result.get("citations", []),
         "confidence_score": cached_result.get("confidence_score", 0.0),
     })
     yield _sse("token", {"token": cached_result.get("answer", "")})
-    yield _sse("done", cached_result)
+    payload = dict(cached_result)
+    if cached_result.get("generation_id"):
+        payload["generation_id"] = await persist_generation(
+            session_id=session_id,
+            query=query,
+            model=model,
+            answer=cached_result.get("answer", ""),
+            confidence=cached_result.get("confidence_score", 0.0),
+            citations=cached_result.get("citations", []),
+            hallucination_flags=cached_result.get("hallucination_flags", []),
+            grounding=cached_result.get("grounding", []),
+        )
+    yield _sse("done", payload)
 
 async def _live_stream(cache_key: str, query: str, session_id: str, top_k: int, model: str):
     final_payload = None
@@ -88,7 +100,7 @@ async def generate(request: Request, body: schemas.GenerateRequest, current_user
 
     if cached_result is not None:
         record_cache_hit(cache_key)
-        return StreamingResponse(_cached_stream(cached_result), media_type="text/event-stream", headers=SSE_HEADERS)
+        return StreamingResponse(_cached_stream(cached_result, session_id, body.query, body.model), media_type="text/event-stream", headers=SSE_HEADERS)
 
     record_cache_miss(cache_key)
     return StreamingResponse(
