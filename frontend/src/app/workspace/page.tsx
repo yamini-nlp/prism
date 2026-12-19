@@ -15,7 +15,14 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-type GroundingClaim = { claim: string; label: "supported" | "uncertain" | "unsupported"; confidence: number; supporting_chunk: string | null };
+type GroundingClaim = {
+  claim: string;
+  label: "supported" | "uncertain" | "unsupported" | "contradicted";
+  confidence: number;
+  supporting_chunk: string | null;
+  verdict?: "supported" | "contradicted" | "insufficient" | "conflicting" | null;
+  rationale?: string | null;
+};
 type Message = {
   id: string;
   serverId?: string;
@@ -176,12 +183,23 @@ function CitationCard({ c }: { c: Citation }) {
   );
 }
 
+function groundingStatusText(g: GroundingClaim): string {
+  if (g.label === "supported") return "Supported";
+  if (g.label === "contradicted") return "Contradicted";
+  if (g.label === "uncertain") {
+    if (g.verdict === "conflicting") return "Sources conflict";
+    if (g.verdict === "insufficient") return "Unverifiable";
+    return "Uncertain";
+  }
+  return "Unsupported";
+}
+
 function GroundingBadge({ g }: { g: GroundingClaim }) {
   const supported = g.label === "supported";
-  const uncertain = g.label === "uncertain";
-  const color = supported ? C.green : C.orange;
-  const bg = supported ? "rgba(22,163,74,0.08)" : "rgba(234,88,12,0.08)";
-  const border = supported ? "rgba(22,163,74,0.2)" : "rgba(234,88,12,0.2)";
+  const failed = g.label === "contradicted" || g.label === "unsupported";
+  const color = supported ? C.green : failed ? C.red : C.orange;
+  const bg = supported ? "rgba(22,163,74,0.08)" : failed ? "rgba(220,38,38,0.08)" : "rgba(234,88,12,0.08)";
+  const border = supported ? "rgba(22,163,74,0.2)" : failed ? "rgba(220,38,38,0.2)" : "rgba(234,88,12,0.2)";
   return (
     <div style={{
       display: "flex", alignItems: "flex-start", gap: 8,
@@ -193,10 +211,13 @@ function GroundingBadge({ g }: { g: GroundingClaim }) {
         <p style={{ fontSize: 12.5, color: C.textSec, lineHeight: 1.5, margin: 0 }}>{g.claim}</p>
         <div style={{ marginTop: 4, display: "flex", alignItems: "center", gap: 6 }}>
           <span style={{ fontSize: 10.5, fontWeight: 700, color, textTransform: "uppercase", letterSpacing: 0.3 }}>
-            {supported ? "Supported" : uncertain ? "Uncertain" : "Unsupported"}
+            {groundingStatusText(g)}
           </span>
           <span style={{ fontSize: 10.5, color: C.textMuted }}>{g.confidence}% confidence</span>
         </div>
+        {g.rationale && !supported && (
+          <p style={{ fontSize: 11.5, color: C.textMuted, lineHeight: 1.45, margin: "4px 0 0" }}>{g.rationale}</p>
+        )}
       </div>
     </div>
   );
