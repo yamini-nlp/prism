@@ -11,7 +11,7 @@ from core.verifier import (
     is_abstention,
     split_into_claims,
     summarize_grounding,
-    verify_claims,
+    verify_claims_with_evidence,
 )
 from core.db import AsyncSessionLocal, ensure_session
 from core.models import Generation, Verification
@@ -28,6 +28,7 @@ RETRIEVAL_TIMEOUT_SECONDS = 30.0
 FIRST_TOKEN_TIMEOUT_SECONDS = 30.0
 STREAM_IDLE_TIMEOUT_SECONDS = 20.0
 POST_PROCESS_TIMEOUT_SECONDS = 15.0
+VERIFICATION_TIMEOUT_SECONDS = 25.0
 
 SYSTEM_PROMPT = """You are Prism, a research intelligence assistant. Your job is to answer questions strictly based on the provided context chunks from research documents.
 
@@ -77,10 +78,17 @@ def retrieval_relevance(chunks: list[dict]) -> float:
 
 
 def claim_support_strength(claim: dict) -> float:
-    if claim.get("label") == "unsupported":
+    label = claim.get("label")
+    if label in ("unsupported", "contradicted"):
         return 0.0
+    method = claim.get("verification_method")
+    if method == "llm":
+        return 1.0 if label == "supported" else 0.0
     overlap = _unit_interval(claim.get("confidence"), scale=CONFIDENCE_SCALE)
-    return _unit_interval((overlap - UNCERTAIN_THRESHOLD) / (SUPPORTED_THRESHOLD - UNCERTAIN_THRESHOLD))
+    strength = _unit_interval((overlap - UNCERTAIN_THRESHOLD) / (SUPPORTED_THRESHOLD - UNCERTAIN_THRESHOLD))
+    if method == "lexical_fallback":
+        return min(strength, 0.5)
+    return strength
 
 
 def _claim_confidence(claim: dict, chunks: list[dict]) -> float:
@@ -369,8 +377,8 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
     try:
         claims = split_into_claims(answer)
         grounding = await asyncio.wait_for(
-            asyncio.to_thread(verify_claims, claims, chunk_texts),
-            timeout=POST_PROCESS_TIMEOUT_SECONDS,
+            verify_claims_with_evidence(claims, chunk_texts, client=client),
+            timeout=VERIFICATION_TIMEOUT_SECONDS,
         )
     except Exception:
         logger.exception("claim verification failed", extra={"session_id": session_id})
@@ -382,7 +390,7 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
     elif verified:
         confidence = compute_confidence(retrieved, grounding)
 
-    hallucination_flags = [g["claim"] for g in grounding if g["label"] == "unsupported"]
+    hallucination_flags = [g["claim"] for g in grounding if g["label"] in ("unsupported", "contradicted")]
     generation_id = await persist_generation(
         session_id=session_id,
         query=query,
