@@ -1,10 +1,18 @@
 import asyncio
 import json
 import logging
+import math
 import re
-from typing import cast, Iterable
+from typing import Any, cast, Iterable
 from core.embedder import hybrid_search
-from core.verifier import split_into_claims, verify_claims, summarize_grounding, is_abstention
+from core.verifier import (
+    SUPPORTED_THRESHOLD,
+    UNCERTAIN_THRESHOLD,
+    is_abstention,
+    split_into_claims,
+    summarize_grounding,
+    verify_claims,
+)
 from core.db import AsyncSessionLocal, ensure_session
 from core.models import Generation, Verification
 from core.config import settings
@@ -51,11 +59,47 @@ def build_context(chunks: list[dict]) -> str:
     return "\n\n---\n\n".join(parts)
 
 
-def compute_confidence(chunks: list[dict]) -> float:
+CONFIDENCE_SCALE = 100.0
+
+
+def _unit_interval(value: Any, scale: float = 1.0) -> float:
+    try:
+        number = float(value) / scale
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(number):
+        return 0.0
+    return max(0.0, min(number, 1.0))
+
+
+def retrieval_relevance(chunks: list[dict]) -> float:
+    return max((_unit_interval(c.get("score")) for c in chunks), default=0.0)
+
+
+def claim_support_strength(claim: dict) -> float:
+    if claim.get("label") == "unsupported":
+        return 0.0
+    overlap = _unit_interval(claim.get("confidence"), scale=CONFIDENCE_SCALE)
+    return _unit_interval((overlap - UNCERTAIN_THRESHOLD) / (SUPPORTED_THRESHOLD - UNCERTAIN_THRESHOLD))
+
+
+def _claim_confidence(claim: dict, chunks: list[dict]) -> float:
+    index = claim.get("source_chunk_index")
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(chunks):
+        return 0.0
+    return claim_support_strength(claim) * _unit_interval(chunks[index].get("score"))
+
+
+def compute_confidence(chunks: list[dict], grounding: list[dict] | None = None) -> float:
     if not chunks:
         return 0.0
-    best_score = max(c["score"] for c in chunks)
-    return round(max(0.0, min(best_score * 100, 100)), 1)
+    if grounding is None:
+        evidence = retrieval_relevance(chunks)
+    elif not grounding:
+        evidence = 0.0
+    else:
+        evidence = sum(_claim_confidence(claim, chunks) for claim in grounding) / len(grounding)
+    return round(_unit_interval(evidence) * CONFIDENCE_SCALE, 1)
 
 
 def build_citations(chunks: list[dict]) -> list[dict]:
@@ -198,11 +242,12 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
     retrieved = _dedupe_chunks(retrieved)
 
     context = build_context(retrieved)
-    confidence = compute_confidence(retrieved)
+    retrieval_confidence = compute_confidence(retrieved)
+    confidence = retrieval_confidence
     citations = build_citations(retrieved)
     chunk_texts = [c["chunk"] for c in retrieved]
 
-    yield _sse("retrieval", {"citations": citations, "confidence_score": confidence})
+    yield _sse("retrieval", {"citations": citations, "confidence_score": retrieval_confidence})
 
     messages = [
         {
@@ -319,9 +364,8 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
         return
 
     abstained = is_abstention(answer)
-    if abstained:
-        confidence = 0.0
 
+    verified = True
     try:
         claims = split_into_claims(answer)
         grounding = await asyncio.wait_for(
@@ -331,6 +375,12 @@ async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = D
     except Exception:
         logger.exception("claim verification failed", extra={"session_id": session_id})
         grounding = []
+        verified = False
+
+    if abstained:
+        confidence = 0.0
+    elif verified:
+        confidence = compute_confidence(retrieved, grounding)
 
     hallucination_flags = [g["claim"] for g in grounding if g["label"] == "unsupported"]
     generation_id = await persist_generation(
