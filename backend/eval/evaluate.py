@@ -299,7 +299,7 @@ async def _evaluate_item(index: int, item: dict, heartbeat: Heartbeat) -> dict:
             "total_claims": len(labels),
             "supported_claims": labels.count("supported"),
             "uncertain_claims": labels.count("uncertain"),
-            "unsupported_claims": labels.count("unsupported"),
+            "unsupported_claims": labels.count("unsupported") + labels.count("contradicted"),
         })
     except Exception as exc:
         case["error"] = str(exc) or exc.__class__.__name__
