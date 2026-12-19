@@ -1,413 +1,477 @@
 import asyncio
 import json
 import logging
-import math
 import re
-from typing import Any, cast, Iterable
-from core.embedder import hybrid_search
-from core.verifier import (
-    SUPPORTED_THRESHOLD,
-    UNCERTAIN_THRESHOLD,
-    is_abstention,
-    split_into_claims,
-    summarize_grounding,
-    verify_claims_with_evidence,
-)
-from core.db import AsyncSessionLocal, ensure_session
-from core.models import Generation, Verification
-from core.config import settings
-import groq
-from groq import AsyncGroq
-from groq.types.chat import ChatCompletionMessageParam
+from typing import Any
+
+from core.llm_config import VERIFIER_MODEL
 
 logger = logging.getLogger("prism")
 
-client = AsyncGroq(api_key=settings.groq_api_key, timeout=45.0, max_retries=1)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_LIST_MARKER_RE = re.compile(r"(?m)^[ \t]*(?:\d{1,3}[.)]|[-*•])[ \t]+")
+_HAS_CONTENT_RE = re.compile(r"[A-Za-z]{2,}|\d{2,}")
+_CITATION_RE = re.compile(r"\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\]")
+_THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_ABSTENTION_RE = re.compile(
+    r"(?:\b(?:context|documents?|sources?|passages?|provided (?:text|information|material))\b[^.!?]{0,60}?"
+    r"\b(?:does not|do not|doesn't|don't|did not|cannot|can't)\b[^.!?]{0,20}?"
+    r"\b(?:contain|provide|mention|include|specify|state|say|discuss|address|describe|indicate|give|offer)\w*)"
+    r"|(?:\b(?:not|no) (?:enough|sufficient) information\b)"
+    r"|(?:\bno (?:information|mention|data|details?)\b[^.!?]{0,60}?\b(?:context|documents?|sources?|provided)\b)"
+    r"|(?:\b(?:cannot|can't|unable to) (?:be )?(?:determined?|answer(?:ed)?)\b)"
+    r"|(?:\bnot (?:mentioned|specified|stated|provided|discussed|included|given|available) in (?:the )?(?:provided )?"
+    r"(?:context|documents?|sources?|text|passages?)\b)"
+    r"|(?:\bno relevant documents found\b)",
+    re.IGNORECASE,
+)
+_CONTRAST_RE = re.compile(r"\b(?:but|however|although|though|whereas)\b", re.IGNORECASE)
 
-RETRIEVAL_TIMEOUT_SECONDS = 30.0
-FIRST_TOKEN_TIMEOUT_SECONDS = 30.0
-STREAM_IDLE_TIMEOUT_SECONDS = 20.0
-POST_PROCESS_TIMEOUT_SECONDS = 15.0
-VERIFICATION_TIMEOUT_SECONDS = 25.0
+_STOPWORDS = frozenset(
+    "a an and are as at be been being but by can could did do does for from had has have he her his how i if in "
+    "into is it its may might more most no not of on or our she should so some such than that the their them "
+    "then there these they this those through to was we were what when where which while who whom why will with "
+    "within would you your also about after all any because before between both each few other over same only "
+    "very based according context source document".split()
+)
 
-SYSTEM_PROMPT = """You are Prism, a research intelligence assistant. Your job is to answer questions strictly based on the provided context chunks from research documents.
+SUPPORTED_THRESHOLD = 0.6
+UNCERTAIN_THRESHOLD = 0.35
 
-Rules:
-- Only use information present in the provided context.
-- If the context does not contain enough information to answer, say so clearly.
-- Always be precise and academic in tone.
-- Do not hallucinate facts, numbers, or claims not present in the context.
-- Structure your answer clearly with numbered points when listing multiple findings.
-- Do not use markdown asterisks for bold — write plainly and clearly.
-- Every context chunk you are given is labeled with a source number, e.g. "[Source 2: ...]". Whenever you state a fact drawn from a specific source, immediately append a bracketed citation marker with that source number, e.g. [2]. Use multiple markers back to back like [1][3] when a statement draws on more than one source.
-- Write citation markers with plain ASCII square brackets only.
-- Only use marker numbers that correspond to a source actually provided in the context. Never invent a marker number beyond the number of sources given.
-"""
+JUDGE_MAX_PASSAGES = 3
+JUDGE_PASSAGE_CHARS = 3500
+JUDGE_CALL_TIMEOUT_SECONDS = 12.0
+JUDGE_OVERALL_TIMEOUT_SECONDS = 20.0
+JUDGE_CONCURRENCY = 3
+JUDGE_MAX_CLAIMS = 8
+JUDGE_MAX_TOKENS = 1024
+MIN_QUOTE_TOKENS = 3
+EVIDENCE_SPAN_CHARS = 240
 
-VALID_MODELS = {
-    "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b",
-}
-DEFAULT_MODEL = "openai/gpt-oss-120b"
+_JUDGE_VERDICTS = frozenset({"supported", "contradicted", "insufficient", "conflicting", "ambiguous"})
+_JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+_QUOTE_NORMALIZE_RE = re.compile(r"[^a-z0-9]+")
+_NEGATION_RE = re.compile(
+    r"\b(?:not|no|never|none|nothing|neither|nor|cannot|without|unable to|fails? to|lack(?:s|ed|ing)?)\b|n['\u2019]t\b",
+    re.IGNORECASE,
+)
 
+_VERDICT_BY_LABEL = {"supported": "supported", "uncertain": "uncertain", "unsupported": "unverifiable"}
 
-def build_context(chunks: list[dict]) -> str:
-    parts = []
-    for i, chunk in enumerate(chunks):
-        parts.append(
-            f"[Source {i+1}: {chunk['source']} | Similarity: {chunk['score']:.2f}]\n{chunk['chunk']}"
-        )
-    return "\n\n---\n\n".join(parts)
+_JUDGE_SYSTEM_PROMPT = """You are a strict verification judge for a retrieval-augmented system. You receive one CLAIM and numbered EVIDENCE passages retrieved from the user's own documents. Decide using only the evidence. Never use outside knowledge.
 
+Verdicts:
+- supported: a passage states or directly entails every part of the claim, including all numbers, names, dates and qualifiers.
+- contradicted: a passage states something that directly conflicts with the claim.
+- insufficient: the passages are on topic but do not establish or refute the claim.
+- conflicting: one passage supports the claim and another passage contradicts it.
+- ambiguous: the claim is too vague or underspecified to be checked against the passages.
 
-CONFIDENCE_SCALE = 100.0
+Respond with one JSON object and nothing else, using exactly these keys:
+{"verdict": "supported" | "contradicted" | "insufficient" | "conflicting" | "ambiguous", "evidence_index": <integer passage number or null>, "quote": "<one sentence copied word for word from that passage, or null>"}
 
-
-def _unit_interval(value: Any, scale: float = 1.0) -> float:
-    try:
-        number = float(value) / scale
-    except (TypeError, ValueError):
-        return 0.0
-    if not math.isfinite(number):
-        return 0.0
-    return max(0.0, min(number, 1.0))
-
-
-def retrieval_relevance(chunks: list[dict]) -> float:
-    return max((_unit_interval(c.get("score")) for c in chunks), default=0.0)
-
-
-def claim_support_strength(claim: dict) -> float:
-    label = claim.get("label")
-    if label in ("unsupported", "contradicted"):
-        return 0.0
-    method = claim.get("verification_method")
-    if method == "llm":
-        return 1.0 if label == "supported" else 0.0
-    overlap = _unit_interval(claim.get("confidence"), scale=CONFIDENCE_SCALE)
-    strength = _unit_interval((overlap - UNCERTAIN_THRESHOLD) / (SUPPORTED_THRESHOLD - UNCERTAIN_THRESHOLD))
-    if method == "lexical_fallback":
-        return min(strength, 0.5)
-    return strength
+For supported and contradicted, evidence_index and quote are required, and the quote must be copied word for word from the numbered passage. For every other verdict use null for both."""
 
 
-def _claim_confidence(claim: dict, chunks: list[dict]) -> float:
-    index = claim.get("source_chunk_index")
-    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(chunks):
-        return 0.0
-    return claim_support_strength(claim) * _unit_interval(chunks[index].get("score"))
+def strip_citations(text: str) -> str:
+    return _CITATION_RE.sub("", text or "")
 
 
-def compute_confidence(chunks: list[dict], grounding: list[dict] | None = None) -> float:
-    if not chunks:
-        return 0.0
-    if grounding is None:
-        evidence = retrieval_relevance(chunks)
-    elif not grounding:
-        evidence = 0.0
-    else:
-        evidence = sum(_claim_confidence(claim, chunks) for claim in grounding) / len(grounding)
-    return round(_unit_interval(evidence) * CONFIDENCE_SCALE, 1)
+def _is_abstention_sentence(sentence: str) -> bool:
+    return bool(_ABSTENTION_RE.search(sentence)) and not _CONTRAST_RE.search(sentence)
 
 
-def build_citations(chunks: list[dict]) -> list[dict]:
-    return [
-        {
-            "id": f"c{i+1}",
-            "text": chunk["chunk"][:280] + ("..." if len(chunk["chunk"]) > 280 else ""),
-            "source": chunk["source"],
-            "score": chunk["score"],
-            "chunk_index": chunk["chunk_index"],
-        }
-        for i, chunk in enumerate(chunks)
-    ]
+def _split_sentences(text: str) -> list[str]:
+    raw = _SENTENCE_SPLIT_RE.split((text or "").strip())
+    return [s.strip() for s in raw if s.strip()]
 
 
-def _dedupe_chunks(chunks: list[dict]) -> list[dict]:
-    seen: dict[str, dict] = {}
-    order: list[str] = []
-    for chunk in chunks:
-        key = " ".join(chunk["chunk"].split()).strip().lower()
-        existing = seen.get(key)
-        if existing is None:
-            seen[key] = chunk
-            order.append(key)
-        elif chunk["score"] > existing["score"]:
-            seen[key] = chunk
-    return [seen[key] for key in order]
+def _content_sentences(answer: str) -> list[str]:
+    text = _LIST_MARKER_RE.sub("", strip_citations(answer).strip())
+    sentences: list[str] = []
+    for line in text.split("\n"):
+        sentences.extend(s for s in _split_sentences(line) if _HAS_CONTENT_RE.search(s))
+    return sentences
 
 
-_CITATION_VARIANT_RE = re.compile(r"【\s*(?:Source\s*)?(\d+)[^】]*】|\[\s*Source\s+(\d+)[^\]]*\]", re.IGNORECASE)
-
-
-def normalize_citations(answer: str) -> str:
-    return _CITATION_VARIANT_RE.sub(lambda m: f"[{m.group(1) or m.group(2)}]", answer)
-
-
-def _retry_after_seconds(exc: groq.APIStatusError) -> float | None:
-    try:
-        return float(exc.response.headers.get("retry-after"))
-    except (TypeError, ValueError, AttributeError):
-        return None
-
-
-def _sse(event: str, data: dict) -> str:
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
-
-
-def _error_payload(message: str, code: str) -> dict:
-    return {
-        "answer": message,
-        "citations": [],
-        "confidence_score": 0.0,
-        "hallucination_flags": [],
-        "grounding": [],
-        "error": {"code": code, "message": message},
-    }
-
-
-async def persist_generation(
-    session_id: str,
-    query: str,
-    model: str,
-    answer: str,
-    confidence: float,
-    citations: list[dict],
-    hallucination_flags: list[str],
-    grounding: list[dict],
-) -> str | None:
-    stats = summarize_grounding(grounding)
-    try:
-        async with AsyncSessionLocal() as db:
-            await asyncio.wait_for(ensure_session(db, session_id), timeout=POST_PROCESS_TIMEOUT_SECONDS)
-            generation = Generation(
-                session_id=session_id,
-                query=query,
-                answer=answer,
-                model=model,
-                confidence_score=confidence,
-                citations=citations,
-                hallucination_flags=hallucination_flags,
-            )
-            db.add(generation)
-            await db.flush()
-            if grounding:
-                db.add(Verification(
-                    generation_id=generation.id,
-                    session_id=session_id,
-                    answer=answer,
-                    claims=grounding,
-                    total_claims=stats["total_claims"],
-                    supported_count=stats["supported_count"],
-                    unsupported_count=stats["unsupported_count"],
-                    grounding_score=stats["grounding_score"],
-                ))
-            await db.commit()
-            return str(generation.id)
-    except Exception:
-        logger.exception("failed to persist generation/verification", extra={"session_id": session_id})
-        return None
-
-
-async def stream_rag(query: str, session_id: str, top_k: int = 5, model: str = DEFAULT_MODEL):
-    if model not in VALID_MODELS:
-        model = DEFAULT_MODEL
-
-    try:
-        async with AsyncSessionLocal() as db:
-            retrieved = await asyncio.wait_for(
-                hybrid_search(db, query, session_id, top_k=top_k),
-                timeout=RETRIEVAL_TIMEOUT_SECONDS,
-            )
-    except asyncio.TimeoutError:
-        logger.error("hybrid_search timed out", extra={"session_id": session_id})
-        message = "Retrieval is taking too long right now. Please try again in a moment."
-        yield _sse("retrieval", {"citations": [], "confidence_score": 0.0})
-        yield _sse("error", {"message": message, "code": "retrieval_timeout"})
-        yield _sse("done", _error_payload(message, "retrieval_timeout"))
-        return
-    except Exception:
-        logger.exception("hybrid_search failed", extra={"session_id": session_id})
-        message = "Something went wrong while searching your documents. Please try again."
-        yield _sse("retrieval", {"citations": [], "confidence_score": 0.0})
-        yield _sse("error", {"message": message, "code": "retrieval_failed"})
-        yield _sse("done", _error_payload(message, "retrieval_failed"))
-        return
-
-    if not retrieved:
-        yield _sse("retrieval", {"citations": [], "confidence_score": 0.0})
-        message = "No relevant documents found. Please ingest some research papers first."
-        yield _sse("token", {"token": message})
-        yield _sse("done", {
-            "answer": message,
-            "citations": [],
-            "confidence_score": 0.0,
-            "hallucination_flags": [],
-            "grounding": [],
-        })
-        return
-
-    retrieved = _dedupe_chunks(retrieved)
-
-    context = build_context(retrieved)
-    retrieval_confidence = compute_confidence(retrieved)
-    confidence = retrieval_confidence
-    citations = build_citations(retrieved)
-    chunk_texts = [c["chunk"] for c in retrieved]
-
-    yield _sse("retrieval", {"citations": citations, "confidence_score": retrieval_confidence})
-
-    messages = [
-        {
-            "role": "user",
-            "content": (
-                f"Context:\n{context}\n\n"
-                f"Question: {query}\n\n"
-                f"Answer based strictly on the context above. "
-                f"Do not use ** for bold text — write in plain prose. "
-                f"Cite the source number in brackets, e.g. [1], right after each fact you draw from it."
-            ),
-        }
-    ]
-
-    answer_parts: list[str] = []
-    try:
-        stream = await asyncio.wait_for(
-            client.chat.completions.create(
-                model=model,
-                messages=cast(Iterable[ChatCompletionMessageParam], [{"role": "system", "content": SYSTEM_PROMPT}] + messages),
-                temperature=0.1,
-                max_tokens=2048,
-                stream=True,
-                extra_body={"reasoning_effort": "low"},
-            ),
-            timeout=FIRST_TOKEN_TIMEOUT_SECONDS,
-        )
-
-        stream_iter = stream.__aiter__()
-        while True:
-            try:
-                chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=STREAM_IDLE_TIMEOUT_SECONDS)
-            except StopAsyncIteration:
-                break
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            token = getattr(delta, "content", None)
-            if token:
-                answer_parts.append(token)
-                yield _sse("token", {"token": token})
-    except asyncio.TimeoutError:
-        logger.error("groq stream timed out", extra={"session_id": session_id})
-        message = "The model took too long to respond. Please try again."
-        yield _sse("error", {"message": message, "code": "generation_timeout"})
-        payload = _error_payload(message, "generation_timeout")
-        if answer_parts:
-            payload.update({
-                "answer": normalize_citations("".join(answer_parts)),
-                "citations": citations,
-                "confidence_score": confidence,
-            })
-        yield _sse("done", payload)
-        return
-    except groq.AuthenticationError as exc:
-        logger.error(
-            "groq authentication failed",
-            extra={"session_id": session_id, "status_code": exc.status_code, "body": exc.body},
-        )
-        message = "The language model rejected the API key. Check GROQ_API_KEY on the server."
-        yield _sse("error", {"message": message, "code": "generation_auth_failed"})
-        yield _sse("done", _error_payload(message, "generation_auth_failed"))
-        return
-    except groq.RateLimitError as exc:
-        logger.error(
-            "groq rate limit exceeded",
-            extra={"session_id": session_id, "status_code": exc.status_code, "body": exc.body},
-        )
-        message = "The model is receiving too many requests right now. Please wait a moment and try again."
-        payload = _error_payload(message, "generation_rate_limited")
-        payload["error"]["retry_after"] = _retry_after_seconds(exc)
-        yield _sse("error", {"message": message, "code": "generation_rate_limited"})
-        yield _sse("done", payload)
-        return
-    except groq.NotFoundError as exc:
-        logger.error(
-            "groq model not found",
-            extra={"session_id": session_id, "model": model, "status_code": exc.status_code, "body": exc.body},
-        )
-        message = "The model failed to generate a response. Please try again."
-        yield _sse("error", {"message": message, "code": "generation_failed"})
-        yield _sse("done", _error_payload(message, "generation_failed"))
-        return
-    except groq.APIStatusError as exc:
-        logger.error(
-            "groq api returned an error status",
-            extra={"session_id": session_id, "status_code": exc.status_code, "body": exc.body},
-        )
-        message = "The model failed to generate a response. Please try again."
-        yield _sse("error", {"message": message, "code": "generation_failed"})
-        yield _sse("done", _error_payload(message, "generation_failed"))
-        return
-    except groq.APIConnectionError as exc:
-        logger.error(
-            "could not reach groq api",
-            extra={"session_id": session_id, "error": str(exc)},
-        )
-        message = "The model failed to generate a response. Please try again."
-        yield _sse("error", {"message": message, "code": "generation_failed"})
-        yield _sse("done", _error_payload(message, "generation_failed"))
-        return
-    except Exception:
-        logger.exception("groq generation failed", extra={"session_id": session_id})
-        message = "The model failed to generate a response. Please try again."
-        yield _sse("error", {"message": message, "code": "generation_failed"})
-        yield _sse("done", _error_payload(message, "generation_failed"))
-        return
-
-    answer = normalize_citations("".join(answer_parts)).strip()
-    if not answer:
-        message = "The model returned an empty response. Please try again."
-        yield _sse("error", {"message": message, "code": "generation_empty"})
-        yield _sse("done", _error_payload(message, "generation_empty"))
-        return
-
-    abstained = is_abstention(answer)
-
-    verified = True
-    try:
-        claims = split_into_claims(answer)
-        grounding = await asyncio.wait_for(
-            verify_claims_with_evidence(claims, chunk_texts, client=client),
-            timeout=VERIFICATION_TIMEOUT_SECONDS,
-        )
-    except Exception:
-        logger.exception("claim verification failed", extra={"session_id": session_id})
-        grounding = []
-        verified = False
-
-    if abstained:
-        confidence = 0.0
-    elif verified:
-        confidence = compute_confidence(retrieved, grounding)
-
-    hallucination_flags = [g["claim"] for g in grounding if g["label"] in ("unsupported", "contradicted")]
-    generation_id = await persist_generation(
-        session_id=session_id,
-        query=query,
-        model=model,
-        answer=answer,
-        confidence=confidence,
-        citations=citations,
-        hallucination_flags=hallucination_flags,
-        grounding=grounding,
+def is_abstention(answer: str) -> bool:
+    sentences = _content_sentences(answer)
+    return bool(sentences) and _is_abstention_sentence(sentences[0]) and all(
+        _is_abstention_sentence(s) for s in sentences[:2]
     )
 
-    yield _sse("done", {
-        "answer": answer,
-        "citations": citations,
-        "confidence_score": confidence,
-        "hallucination_flags": hallucination_flags,
-        "grounding": grounding,
-        "abstained": abstained,
-        "generation_id": generation_id,
+
+def split_into_claims(answer: str) -> list[str]:
+    return [s for s in _content_sentences(answer) if not _is_abstention_sentence(s)]
+
+
+def _stem(token: str) -> str:
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
+def _tokenize(text: str) -> set[str]:
+    normalized = _THOUSANDS_RE.sub("", (text or "").lower())
+    return {_stem(w) for w in _WORD_RE.findall(normalized) if w not in _STOPWORDS}
+
+
+def _numbers(tokens: set[str]) -> set[str]:
+    return {t for t in tokens if t.isdigit()}
+
+
+def _score(claim_tokens: set[str], chunk_tokens: set[str]) -> float:
+    if not claim_tokens:
+        return 0.0
+    ratio = len(claim_tokens & chunk_tokens) / len(claim_tokens)
+    if _numbers(claim_tokens) - chunk_tokens:
+        ratio = min(ratio, UNCERTAIN_THRESHOLD - 0.01)
+    return ratio
+
+
+def _best_match(claim_tokens: set[str], context_chunks: list[str]) -> tuple[int, float]:
+    best_index = -1
+    best_ratio = 0.0
+    for i, chunk in enumerate(context_chunks):
+        ratio = _score(claim_tokens, _tokenize(chunk))
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best_index = i
+    return best_index, best_ratio
+
+
+def _trim_span(text: str) -> str:
+    if len(text) > EVIDENCE_SPAN_CHARS:
+        return text[:EVIDENCE_SPAN_CHARS].strip() + "..."
+    return text
+
+
+def _has_negation(text: str) -> bool:
+    return bool(_NEGATION_RE.search(text or ""))
+
+
+def _best_sentence(claim_tokens: set[str], chunk_text: str) -> str | None:
+    sentences = _split_sentences(chunk_text)
+    if not sentences:
+        return None
+    return max(sentences, key=lambda s: len(claim_tokens & _tokenize(s)))
+
+
+def _extract_evidence_span(claim_tokens: set[str], chunk_text: str) -> str | None:
+    sentence = _best_sentence(claim_tokens, chunk_text)
+    return _trim_span(sentence) if sentence else None
+
+
+def verify_claims(claims: list[str], context_chunks: list[str]) -> list[dict]:
+    results = []
+    for claim in claims:
+        claim_tokens = _tokenize(strip_citations(claim))
+        best_index, ratio = _best_match(claim_tokens, context_chunks)
+
+        if ratio >= SUPPORTED_THRESHOLD:
+            label = "supported"
+        elif ratio >= UNCERTAIN_THRESHOLD:
+            label = "uncertain"
+        else:
+            label = "unsupported"
+
+        evidence = None
+        note = None
+        if best_index >= 0 and label != "unsupported":
+            best_sentence = _best_sentence(claim_tokens, context_chunks[best_index])
+            evidence = _trim_span(best_sentence) if best_sentence else None
+            if (
+                label == "supported"
+                and best_sentence is not None
+                and _has_negation(strip_citations(claim)) != _has_negation(best_sentence)
+            ):
+                label = "uncertain"
+                note = "The claim and the closest source sentence differ in polarity, so the match needs an evidence check."
+
+        results.append({
+            "claim": claim,
+            "label": label,
+            "verdict": _VERDICT_BY_LABEL[label],
+            "method": "lexical",
+            "confidence": round(min(ratio, 1.0) * 100, 1),
+            "supporting_chunk": evidence,
+            "contradicting_chunk": None,
+            "source_chunk_index": best_index if best_index >= 0 and label != "unsupported" else None,
+            "note": note,
+        })
+    return results
+
+
+def _rank_passages(claim_tokens: set[str], context_chunks: list[str]) -> list[int]:
+    if not claim_tokens:
+        return []
+    scored = []
+    for index, chunk in enumerate(context_chunks):
+        overlap = len(claim_tokens & _tokenize(chunk)) / len(claim_tokens)
+        if overlap > 0:
+            scored.append((overlap, index))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [index for _, index in scored[:JUDGE_MAX_PASSAGES]]
+
+
+def _build_judge_messages(claim: str, passages: list[str]) -> list[dict]:
+    evidence = "\n\n".join(f"[{position}] {passage}" for position, passage in enumerate(passages, start=1))
+    return [
+        {"role": "system", "content": _JUDGE_SYSTEM_PROMPT},
+        {"role": "user", "content": f"CLAIM:\n{claim}\n\nEVIDENCE:\n{evidence}"},
+    ]
+
+
+def _parse_judgement(raw: Any) -> dict | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = _CODE_FENCE_RE.sub("", raw.strip()).strip()
+    match = _JSON_OBJECT_RE.search(text)
+    if match is None:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    verdict = data.get("verdict")
+    if not isinstance(verdict, str):
+        return None
+    verdict = verdict.strip().lower()
+    if verdict not in _JUDGE_VERDICTS:
+        return None
+    index = data.get("evidence_index")
+    if isinstance(index, bool):
+        index = None
+    elif isinstance(index, str) and index.strip().isdigit():
+        index = int(index.strip())
+    elif isinstance(index, float) and index.is_integer():
+        index = int(index)
+    elif not isinstance(index, int):
+        index = None
+    quote = data.get("quote")
+    quote = quote.strip() if isinstance(quote, str) and quote.strip() else None
+    return {"verdict": verdict, "evidence_index": index, "quote": quote}
+
+
+def _normalize_for_quote(text: str) -> str:
+    return " " + _QUOTE_NORMALIZE_RE.sub(" ", (text or "").lower()).strip() + " "
+
+
+def _quote_in_passage(quote: str, passage: str) -> bool:
+    normalized_quote = _normalize_for_quote(quote)
+    if len(normalized_quote.split()) < MIN_QUOTE_TOKENS:
+        return False
+    return normalized_quote in _normalize_for_quote(passage)
+
+
+def _keep_lexical_result(result: dict, method: str, note: str) -> dict:
+    updated = dict(result)
+    updated.update({"method": method, "note": note})
+    return updated
+
+
+def _apply_judgement(result: dict, judgement: dict, context_chunks: list[str], passage_indices: list[int]) -> dict:
+    verdict = judgement["verdict"]
+    updated = dict(result)
+    updated["method"] = "llm"
+    updated["note"] = None
+
+    if verdict in ("supported", "contradicted"):
+        position = judgement["evidence_index"]
+        quote = judgement["quote"]
+        valid_position = position is not None and 1 <= position <= len(passage_indices)
+        if not valid_position or quote is None:
+            return _keep_lexical_result(
+                result,
+                "llm_unverified",
+                "The verification model did not cite a source passage, so its verdict was not used.",
+            )
+        chunk_index = passage_indices[position - 1]
+        if not _quote_in_passage(quote, context_chunks[chunk_index]):
+            return _keep_lexical_result(
+                result,
+                "llm_unverified",
+                "The verification model's quote was not found in the retrieved source, so its verdict was not used.",
+            )
+        span = _trim_span(quote)
+        if verdict == "supported":
+            updated.update({
+                "label": "supported",
+                "verdict": "supported",
+                "supporting_chunk": span,
+                "contradicting_chunk": None,
+                "source_chunk_index": chunk_index,
+            })
+        else:
+            updated.update({
+                "label": "unsupported",
+                "verdict": "contradicted",
+                "supporting_chunk": None,
+                "contradicting_chunk": span,
+                "source_chunk_index": chunk_index,
+                "note": "A retrieved source states something that conflicts with this claim.",
+            })
+        return updated
+
+    if verdict == "insufficient":
+        updated.update({
+            "label": "unsupported",
+            "verdict": "unverifiable",
+            "supporting_chunk": None,
+            "contradicting_chunk": None,
+            "source_chunk_index": None,
+            "note": "The retrieved sources are on topic but do not establish or refute this claim.",
+        })
+        return updated
+
+    if verdict == "conflicting":
+        updated.update({
+            "label": "uncertain",
+            "verdict": "conflicting",
+            "note": "The retrieved sources disagree about this claim.",
+        })
+        return updated
+
+    updated.update({
+        "label": "uncertain",
+        "verdict": "ambiguous",
+        "note": "The claim is too vague to be checked against the retrieved sources.",
     })
+    return updated
+
+
+async def _call_judge(client: Any, model: str, claim: str, passages: list[str], timeout: float) -> dict | None:
+    response = await asyncio.wait_for(
+        client.chat.completions.create(
+            model=model,
+            messages=_build_judge_messages(claim, passages),
+            temperature=0.0,
+            max_tokens=JUDGE_MAX_TOKENS,
+            extra_body={"reasoning_effort": "low"},
+        ),
+        timeout=timeout,
+    )
+    choices = getattr(response, "choices", None)
+    if not choices:
+        return None
+    message = getattr(choices[0], "message", None)
+    return _parse_judgement(getattr(message, "content", None))
+
+
+async def _resolve_claim(client: Any, model: str, result: dict, context_chunks: list[str], call_timeout: float) -> dict:
+    claim = result["claim"]
+    claim_tokens = _tokenize(strip_citations(claim))
+    passage_indices = _rank_passages(claim_tokens, context_chunks)
+    if not passage_indices:
+        return result
+    passages = [context_chunks[i][:JUDGE_PASSAGE_CHARS] for i in passage_indices]
+    try:
+        judgement = await _call_judge(client, model, strip_citations(claim), passages, call_timeout)
+    except Exception as exc:
+        logger.warning("claim verification judge call failed", extra={"error_type": exc.__class__.__name__})
+        return _keep_lexical_result(
+            result,
+            "llm_failed",
+            "The verification model was unavailable, so the lexical result was kept.",
+        )
+    if judgement is None:
+        return _keep_lexical_result(
+            result,
+            "llm_failed",
+            "The verification model returned an unusable response, so the lexical result was kept.",
+        )
+    return _apply_judgement(result, judgement, context_chunks, passage_indices)
+
+
+async def verify_claims_async(
+    claims: list[str],
+    context_chunks: list[str],
+    client: Any,
+    model: str = VERIFIER_MODEL,
+    overall_timeout: float = JUDGE_OVERALL_TIMEOUT_SECONDS,
+    call_timeout: float = JUDGE_CALL_TIMEOUT_SECONDS,
+    concurrency: int = JUDGE_CONCURRENCY,
+) -> list[dict]:
+    results = verify_claims(claims, context_chunks)
+    if client is None:
+        return results
+
+    candidates = []
+    for i, r in enumerate(results):
+        if r["label"] == "supported":
+            continue
+        if not _rank_passages(_tokenize(strip_citations(r["claim"])), context_chunks):
+            continue
+        candidates.append((0 if r["label"] == "uncertain" else 1, -float(r["confidence"]), i))
+    candidates.sort()
+    pending_indices = [i for _, _, i in candidates[:JUDGE_MAX_CLAIMS]]
+    if not pending_indices:
+        return results
+
+    semaphore = asyncio.Semaphore(max(1, concurrency))
+
+    async def run(index: int) -> dict:
+        async with semaphore:
+            return await _resolve_claim(client, model, results[index], context_chunks, call_timeout)
+
+    tasks = {asyncio.create_task(run(i)): i for i in pending_indices}
+    try:
+        done, still_running = await asyncio.wait(set(tasks), timeout=overall_timeout)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+
+    if still_running:
+        await asyncio.gather(*still_running, return_exceptions=True)
+
+    for task in done:
+        index = tasks[task]
+        try:
+            results[index] = task.result()
+        except Exception as exc:
+            logger.warning("claim verification task failed", extra={"error_type": exc.__class__.__name__})
+            results[index] = _keep_lexical_result(
+                results[index],
+                "llm_failed",
+                "The verification model was unavailable, so the lexical result was kept.",
+            )
+    for task in still_running:
+        results[tasks[task]] = _keep_lexical_result(
+            results[tasks[task]],
+            "llm_failed",
+            "Verification timed out, so the lexical result was kept.",
+        )
+    return results
+
+
+def claim_support_weight(result: dict) -> float:
+    verdict = result.get("verdict")
+    method = result.get("method")
+    overlap = max(0.0, min(float(result.get("confidence") or 0.0) / 100.0, 1.0))
+    if verdict == "supported":
+        return 1.0 if method == "llm" else overlap
+    if verdict == "contradicted":
+        return -1.0
+    if verdict == "uncertain":
+        return overlap
+    return 0.0
+
+
+def summarize_grounding(results: list[dict]) -> dict:
+    total = len(results)
+    supported = sum(1 for r in results if r["label"] == "supported")
+    uncertain = sum(1 for r in results if r["label"] == "uncertain")
+    return {
+        "total_claims": total,
+        "supported_count": supported,
+        "uncertain_count": uncertain,
+        "unsupported_count": total - supported - uncertain,
+        "contradicted_count": sum(1 for r in results if r.get("verdict") == "contradicted"),
+        "unverifiable_count": sum(1 for r in results if r.get("verdict") == "unverifiable"),
+        "grounding_score": round(supported / total * 100, 1) if total else 0.0,
+    }
