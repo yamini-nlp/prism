@@ -33,6 +33,7 @@ async def test_eval_run_endpoint_completes_and_reports(client, auth_headers, moc
             break
         await asyncio.sleep(0.2)
     assert status["status"] == "complete", status
-    report = (await client.get("/eval-report")).json()
+    assert (await client.get("/eval-report")).status_code == 401
+    report = (await client.get("/eval-report", headers=auth_headers)).json()
     assert report["metrics"]["questions_evaluated"] == report["metrics"]["questions_total"]
     assert report["metrics"]["corpus_chunks"] == 5
