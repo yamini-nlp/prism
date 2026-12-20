@@ -5,7 +5,7 @@ import asyncio
 import contextlib
 from pathlib import Path
 from datetime import datetime
-from typing import Optional
+from typing import AsyncIterator, Optional
 from alembic import command
 from alembic.config import Config as AlembicConfig
 from alembic.runtime.migration import MigrationContext
@@ -30,6 +30,7 @@ from core.logging_config import setup_logging, log_request
 from core.metrics import record_request, generate_prometheus_metrics
 from core.tracing import setup_tracing
 from core.errors import NotFoundError, register_exception_handlers
+from core.eval_guard import describe_eval_access, enforce_eval_quota, require_eval_admin
 from eval import evaluate as eval_module
 
 API_VERSION = "1.0.0"
@@ -55,12 +56,25 @@ openapi_tags = [
     {"name": "operational", "description": "Unversioned operational endpoints: health, metrics, and evaluation reports."},
 ]
 
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    await apply_database_migrations()
+    warmup_task = asyncio.create_task(_warm_ml_models_background())
+    try:
+        yield
+    finally:
+        warmup_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await warmup_task
+
+
 app = FastAPI(
     title="Prism Backend",
     version=API_VERSION,
     description="Prism is a retrieval-augmented research intelligence API providing document ingestion, hybrid retrieval, grounded generation, summarization, and claim verification.",
     contact={"name": "Prism Team", "url": "https://prism-nine-tau.vercel.app"},
     openapi_tags=openapi_tags,
+    lifespan=lifespan,
 )
 app.state.limiter = limiter
 
@@ -290,7 +304,6 @@ async def _run_startup_migrations() -> str:
         return f"schema upgraded from {current or 'empty database'} to {head}"
 
 
-@app.on_event("startup")
 async def apply_database_migrations() -> None:
     timeout = settings.migration_timeout_seconds
     try:
@@ -313,11 +326,6 @@ async def _warm_ml_models_background() -> None:
         logger.error("Model warmup timed out after 120s; models will load lazily on first request instead.")
     except Exception as exc:
         logger.error(f"Model warmup failed on startup: {exc}")
-
-
-@app.on_event("startup")
-async def warm_ml_models() -> None:
-    asyncio.create_task(_warm_ml_models_background())
 
 
 api_v1 = APIRouter()
@@ -483,11 +491,12 @@ async def get_eval_report(current_user: User = Depends(get_current_user), db: As
     description="Return the status and progress of the most recent evaluation run.",
 )
 async def get_eval_status(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    access = await describe_eval_access(db, current_user)
     job = await eval_module.latest_eval_job(db)
     if job is None:
-        return {"job": None}
+        return {"job": None, "access": access}
     progress = (job.result or {}).get("progress") if job.status in eval_module.ACTIVE_STATUSES else None
-    return {"job": {"job_id": str(job.id), "status": job.status, "error": job.error, "progress": progress}}
+    return {"job": {"job_id": str(job.id), "status": job.status, "error": job.error, "progress": progress}, "access": access}
 
 
 _eval_start_lock = asyncio.Lock()
@@ -498,13 +507,16 @@ _eval_start_lock = asyncio.Lock()
     tags=["operational"],
     status_code=202,
     summary="Run the evaluation harness",
-    description="Start the evaluation as a background job, or return the job that is already running.",
+    description="Start the evaluation as a background job, or return the job that is already running. Restricted to accounts listed in EVAL_ADMIN_EMAILS, with a per-user hourly limit and a rolling 24-hour cap.",
 )
 async def run_eval_report(background_tasks: BackgroundTasks, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    require_eval_admin(current_user)
     async with _eval_start_lock:
         job = await eval_module.latest_eval_job(db)
         if job is not None and job.status in eval_module.ACTIVE_STATUSES:
             return {"job_id": str(job.id)}
-        job_id = await create_job(db, session_id=None)
+        await enforce_eval_quota(db, current_user)
+        job_id = await create_job(db, session_id=None, started_by_user_id=current_user.id)
+    logger.info(f"evaluation run {job_id} started by user {current_user.id}", extra={"user_id": str(current_user.id)})
     background_tasks.add_task(eval_module.run_eval_job, job_id)
     return {"job_id": job_id}
