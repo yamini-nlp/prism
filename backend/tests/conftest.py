@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import sys
@@ -9,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import delete
 
 os.environ.setdefault("ENVIRONMENT", "development")
 os.environ.setdefault("GROQ_API_KEY", "test-groq-key")
@@ -24,24 +24,16 @@ sys.path.insert(0, str(BACKEND_DIR))
 from main import app
 from core.db import AsyncSessionLocal, init_db, engine
 from core.limiter import limiter
+from core.models import Job
 
 TEST_PASSWORD = "SuperSecret123!"
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    yield loop
-    asyncio.set_event_loop(None)
-    loop.close()
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _initialize_database(event_loop):
-    event_loop.run_until_complete(init_db())
+@pytest_asyncio.fixture(scope="session", autouse=True)
+async def _initialize_database():
+    await init_db()
     yield
-    event_loop.run_until_complete(engine.dispose())
+    await engine.dispose()
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +48,18 @@ async def client():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
+
+
+@pytest_asyncio.fixture
+async def clean_eval_jobs():
+    async def wipe():
+        async with AsyncSessionLocal() as session:
+            await session.execute(delete(Job).where(Job.session_id.is_(None)))
+            await session.commit()
+
+    await wipe()
+    yield
+    await wipe()
 
 
 @pytest_asyncio.fixture
