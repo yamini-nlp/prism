@@ -61,6 +61,9 @@ jobs:
       - name: Run mypy type checking
         run: mypy .
 
+      - name: Check import integrity
+        run: python scripts/check_integrity.py
+
       - name: Initialize test database
         env:
           DATABASE_URL: postgresql+asyncpg://prism:prism@localhost:5432/prism_test
