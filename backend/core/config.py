@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     otel_exporter_otlp_insecure: bool = Field(default=True, alias="OTEL_EXPORTER_OTLP_INSECURE")
     otel_traces_enabled: bool = Field(default=False, alias="OTEL_TRACES_ENABLED")
     reranker_enabled: bool = Field(default=True, alias="RERANKER_ENABLED")
+    eval_admin_emails: str = Field(default="", alias="EVAL_ADMIN_EMAILS")
+    eval_user_max_runs_per_hour: int = Field(default=2, ge=1, alias="EVAL_USER_MAX_RUNS_PER_HOUR")
+    eval_daily_cap: int = Field(default=5, ge=1, alias="EVAL_DAILY_CAP")
     migration_timeout_seconds: float = Field(default=60.0, gt=0, alias="MIGRATION_TIMEOUT_SECONDS")
 
     @field_validator("database_url", mode="before")
@@ -62,6 +65,10 @@ class Settings(BaseSettings):
     @property
     def is_development(self) -> bool:
         return self.environment.lower() in _DEV_ENVIRONMENTS
+
+    @property
+    def eval_admin_email_set(self) -> frozenset[str]:
+        return frozenset(email.strip().lower() for email in self.eval_admin_emails.split(",") if email.strip())
 
     @property
     def allowed_origins_list(self) -> List[str]:
