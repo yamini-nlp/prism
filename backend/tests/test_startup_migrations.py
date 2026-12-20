@@ -2,6 +2,7 @@ import asyncio
 import uuid
 
 import pytest
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -112,7 +113,7 @@ async def test_fresh_database_is_migrated_once_and_then_skipped(scratch_database
     async with scratch_database.connect() as conn:
         version = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
         tables = {r[0] for r in await conn.execute(text("SELECT table_name FROM information_schema.tables WHERE table_schema='public'"))}
-    assert version == "0004"
+    assert version == ScriptDirectory.from_config(main._alembic_config()).get_current_head()
     assert {"users", "documents", "generations", "verifications"} <= tables
 
     second = await main._run_startup_migrations()
