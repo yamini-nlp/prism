@@ -1,5 +1,6 @@
 import asyncio
 
+from core.config import settings
 from core.verifier import is_abstention, split_into_claims, verify_claims
 from eval import evaluate
 
@@ -20,11 +21,12 @@ def test_dataset_is_valid():
     assert len(evaluate.load_dataset()) > 40
 
 
-async def test_eval_run_endpoint_completes_and_reports(client, auth_headers, mock_groq, monkeypatch, db_session):
+async def test_eval_run_endpoint_completes_and_reports(client, registered_user, auth_headers, mock_groq, monkeypatch, db_session, clean_eval_jobs):
     async def fake_judge(item, answer, heartbeat):
         return "correct", "ok"
 
     monkeypatch.setattr(evaluate, "_judge", fake_judge)
+    monkeypatch.setattr(settings, "eval_admin_emails", registered_user["user"]["email"])
     started = await client.post("/eval-report/run", headers=auth_headers)
     assert started.status_code == 202
     for _ in range(100):
