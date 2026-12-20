@@ -9,10 +9,19 @@ from core.db import ensure_session
 TERMINAL_STATUSES = {"complete", "failed", "cancelled"}
 
 
-async def create_job(db: AsyncSession, session_id: str = None) -> str:
+async def create_job(db: AsyncSession, session_id: Optional[str] = None, started_by_user_id: Optional[uuid.UUID] = None) -> str:
     if session_id:
         await ensure_session(db, session_id)
-    job = Job(id=uuid.uuid4(), session_id=session_id, status="pending", stage="uploading", result=None, error=None)
+    job = Job(
+        id=uuid.uuid4(),
+        session_id=session_id,
+        started_by_user_id=started_by_user_id,
+        status="pending",
+        stage="uploading",
+        result=None,
+        error=None,
+        created_at=datetime.now(timezone.utc),
+    )
     db.add(job)
     await db.commit()
     return str(job.id)
