@@ -1,0 +1,18 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        name: ruff lint (backend)
+        files: ^backend/
+        args: [--fix]
+
+  - repo: local
+    hooks:
+      - id: backend-import-integrity
+        name: backend import integrity
+        entry: backend/.venv/bin/python backend/scripts/check_integrity.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
