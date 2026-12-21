@@ -34,3 +34,9 @@ services:
         value: "2"
       - key: EVAL_DAILY_CAP
         value: "5"
+      - key: EVAL_SCHEDULE_ENABLED
+        value: "false"
+      - key: EVAL_SCHEDULE_INTERVAL_MINUTES
+        value: "1440"
+      - key: EVAL_SCHEDULER_TOKEN
+        sync: false
