@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import String, Text, Integer, Float, DateTime, ForeignKey, JSON
+from sqlalchemy import String, Text, Integer, Float, DateTime, ForeignKey, JSON, Index, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
@@ -139,3 +139,45 @@ class Verification(Base):
 
     generation: Mapped[Optional["Generation"]] = relationship(back_populates="verifications")
     session: Mapped[Optional["Session"]] = relationship(back_populates="verifications")
+
+
+class QuestionSet(Base):
+    __tablename__ = "question_sets"
+    __table_args__ = (UniqueConstraint("owner_id", "name", name="uq_question_sets_owner_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_format: Mapped[str] = mapped_column(String(8), nullable=False)
+    question_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    questions: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class EvaluationRun(Base):
+    __tablename__ = "evaluation_runs"
+    __table_args__ = (
+        Index("uq_evaluation_runs_single_active", text("(1)"), unique=True, postgresql_where=text("status IN ('pending', 'running')")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slot_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    dataset_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="default")
+    question_set_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("question_sets.id", ondelete="SET NULL"), nullable=True, index=True)
+    question_set_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    started_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    job_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True)
+    scheduled_for: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    recall_at_1: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    recall_at_3: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    recall_at_5: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    groundedness: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    metrics: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
