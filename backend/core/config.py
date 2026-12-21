@@ -6,6 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEFAULT_ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,https://prism-nine-tau.vercel.app"
 _DEV_ENVIRONMENTS = {"development", "dev", "test", "testing", "local"}
+EVAL_SCHEDULER_TOKEN_MIN_LENGTH = 16
 _SECRET_ENV_VARS_REQUIRED_IN_PRODUCTION = [
     "GROQ_API_KEY",
     "JWT_SECRET_KEY",
@@ -39,6 +40,9 @@ class Settings(BaseSettings):
     eval_admin_emails: str = Field(default="", alias="EVAL_ADMIN_EMAILS")
     eval_user_max_runs_per_hour: int = Field(default=2, ge=1, alias="EVAL_USER_MAX_RUNS_PER_HOUR")
     eval_daily_cap: int = Field(default=5, ge=1, alias="EVAL_DAILY_CAP")
+    eval_schedule_enabled: bool = Field(default=False, alias="EVAL_SCHEDULE_ENABLED")
+    eval_schedule_interval_minutes: int = Field(default=1440, ge=5, le=525600, alias="EVAL_SCHEDULE_INTERVAL_MINUTES")
+    eval_scheduler_token: Optional[str] = Field(default=None, alias="EVAL_SCHEDULER_TOKEN")
     migration_timeout_seconds: float = Field(default=60.0, gt=0, alias="MIGRATION_TIMEOUT_SECONDS")
 
     @field_validator("database_url", mode="before")
@@ -65,6 +69,10 @@ class Settings(BaseSettings):
     @property
     def is_development(self) -> bool:
         return self.environment.lower() in _DEV_ENVIRONMENTS
+
+    @property
+    def eval_scheduler_token_clean(self) -> str:
+        return (self.eval_scheduler_token or "").strip()
 
     @property
     def eval_admin_email_set(self) -> frozenset[str]:
