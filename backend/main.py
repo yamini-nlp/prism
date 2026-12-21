@@ -16,13 +16,13 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
-from routes import upload, ingest, retrieve, generate, generations, summary, verify, analytics, auth as auth_routes
-from core import embedder
+from routes import upload, ingest, retrieve, generate, generations, summary, verify, analytics, question_sets, eval_runs as eval_runs_routes, auth as auth_routes
+from core import embedder, eval_control
 from core.embedder import warm_models
 from core.auth import get_current_user, get_session_id
 from core.models import User
 from core.limiter import limiter
-from core.jobs import get_job, cancel_job, create_job, job_belongs_to_session
+from core.jobs import get_job, cancel_job, job_belongs_to_session
 from core.db import get_db, engine
 from core.config import settings
 from core.security import decode_token
@@ -30,7 +30,7 @@ from core.logging_config import setup_logging, log_request
 from core.metrics import record_request, generate_prometheus_metrics
 from core.tracing import setup_tracing
 from core.errors import NotFoundError, register_exception_handlers
-from core.eval_guard import describe_eval_access, enforce_eval_quota, require_eval_admin
+from core.eval_guard import describe_eval_access
 from eval import evaluate as eval_module
 
 API_VERSION = "1.0.0"
@@ -53,6 +53,8 @@ openapi_tags = [
     {"name": "jobs", "description": "Status polling for background ingestion jobs."},
     {"name": "documents", "description": "Listing and resetting of ingested documents for a session."},
     {"name": "analytics", "description": "Aggregate, read-only analytics computed from existing session and operational data."},
+    {"name": "question-sets", "description": "Owner-only custom question sets for the evaluation harness."},
+    {"name": "eval-runs", "description": "Stored evaluation runs, trends, and the external scheduled-evaluation trigger."},
     {"name": "operational", "description": "Unversioned operational endpoints: health, metrics, and evaluation reports."},
 ]
 
@@ -60,12 +62,19 @@ openapi_tags = [
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await apply_database_migrations()
     warmup_task = asyncio.create_task(_warm_ml_models_background())
+    scheduler_task: Optional[asyncio.Task] = None
+    if settings.eval_schedule_enabled:
+        scheduler_task = asyncio.create_task(eval_control.run_scheduler_loop())
     try:
         yield
     finally:
         warmup_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await warmup_task
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await scheduler_task
 
 
 app = FastAPI(
@@ -339,6 +348,8 @@ api_v1.include_router(generations.router, prefix="/generations", tags=["generati
 api_v1.include_router(summary.router,  prefix="/summary",  tags=["summary"])
 api_v1.include_router(verify.router,   prefix="/verify",   tags=["verify"])
 api_v1.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
+api_v1.include_router(question_sets.router, prefix="/question-sets", tags=["question-sets"])
+api_v1.include_router(eval_runs_routes.router, prefix="/eval-runs", tags=["eval-runs"])
 
 
 @api_v1.get(
@@ -499,9 +510,6 @@ async def get_eval_status(current_user: User = Depends(get_current_user), db: As
     return {"job": {"job_id": str(job.id), "status": job.status, "error": job.error, "progress": progress}, "access": access}
 
 
-_eval_start_lock = asyncio.Lock()
-
-
 @app.post(
     "/eval-report/run",
     tags=["operational"],
@@ -510,13 +518,9 @@ _eval_start_lock = asyncio.Lock()
     description="Start the evaluation as a background job, or return the job that is already running. Restricted to accounts listed in EVAL_ADMIN_EMAILS, with a per-user hourly limit and a rolling 24-hour cap.",
 )
 async def run_eval_report(background_tasks: BackgroundTasks, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    require_eval_admin(current_user)
-    async with _eval_start_lock:
-        job = await eval_module.latest_eval_job(db)
-        if job is not None and job.status in eval_module.ACTIVE_STATUSES:
-            return {"job_id": str(job.id)}
-        await enforce_eval_quota(db, current_user)
-        job_id = await create_job(db, session_id=None, started_by_user_id=current_user.id)
-    logger.info(f"evaluation run {job_id} started by user {current_user.id}", extra={"user_id": str(current_user.id)})
-    background_tasks.add_task(eval_module.run_eval_job, job_id)
-    return {"job_id": job_id}
+    started = await eval_control.start_manual_run(db, current_user)
+    if started.already_running:
+        return {"job_id": started.job_id}
+    logger.info(f"evaluation run {started.job_id} started by user {current_user.id}", extra={"user_id": str(current_user.id)})
+    background_tasks.add_task(eval_module.run_eval_job, started.job_id)
+    return {"job_id": started.job_id}
