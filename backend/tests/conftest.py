@@ -24,7 +24,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 from main import app
 from core.db import AsyncSessionLocal, init_db, engine
 from core.limiter import limiter
-from core.models import Job
+from core.models import EvaluationRun, Job, QuestionSet
 
 TEST_PASSWORD = "SuperSecret123!"
 
@@ -55,6 +55,20 @@ async def clean_eval_jobs():
     async def wipe():
         async with AsyncSessionLocal() as session:
             await session.execute(delete(Job).where(Job.session_id.is_(None)))
+            await session.commit()
+
+    await wipe()
+    yield
+    await wipe()
+
+
+@pytest_asyncio.fixture
+async def clean_eval_runs():
+    async def wipe():
+        async with AsyncSessionLocal() as session:
+            await session.execute(delete(EvaluationRun))
+            await session.execute(delete(Job).where(Job.session_id.is_(None)))
+            await session.execute(delete(QuestionSet))
             await session.commit()
 
     await wipe()
