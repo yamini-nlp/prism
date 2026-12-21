@@ -4,6 +4,7 @@ import logging
 import re
 import statistics
 import sys
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,11 +22,13 @@ from groq.types.chat import ChatCompletionMessageParam
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import eval_runs
 from core.config import settings
 from core.db import AsyncSessionLocal, engine
 from core.embedder import chunk_text, embed_and_store, reset_storage
 from core.jobs import is_job_cancelled, set_job_error, set_job_progress, set_job_result, set_job_stage
-from core.models import Generation, Job
+from core.models import EvaluationRun, Generation, Job, QuestionSet
+from core.question_sets import validate_entries
 from core.rag import DEFAULT_MODEL, client, stream_rag
 from core.verifier import is_abstention
 
@@ -41,14 +44,15 @@ ACTIVE_STATUSES = frozenset({"pending", "processing"})
 
 TOP_K = 5
 CONCURRENCY = 3
-STALE_AFTER = timedelta(minutes=15)
-STALE_MESSAGE = "The evaluation run stopped responding, most likely because the server restarted. Run it again."
+STALE_AFTER = eval_runs.STALE_AFTER
+STALE_MESSAGE = eval_runs.STALE_MESSAGE
 GENERATION_ATTEMPTS = 3
 JUDGE_ATTEMPTS = 3
 RETRYABLE_CODES = frozenset({"generation_rate_limited", "generation_timeout", "retrieval_timeout"})
 DEFAULT_RETRY_WAIT_SECONDS = 8.0
 MAX_RETRY_WAIT_SECONDS = 60.0
 JUDGE_MODEL = DEFAULT_MODEL
+DEFAULT_DATASET_INFO = {"kind": eval_runs.DATASET_DEFAULT, "name": eval_runs.DEFAULT_DATASET_NAME, "question_set_id": None}
 
 JUDGE_PROMPT = (
     "You grade answers produced by a retrieval-augmented question answering system. "
@@ -118,24 +122,20 @@ def _mean(values: list[float]) -> Optional[float]:
     return round(statistics.fmean(values), 1) if values else None
 
 
+def sample_sources() -> set[str]:
+    return {path.name for path in SAMPLE_DOCS_DIR.glob("*.txt")}
+
+
 def load_dataset() -> list[dict]:
     with open(DATASET_PATH, encoding="utf-8") as f:
         raw = json.load(f)
     if not isinstance(raw, list) or not raw:
         raise ValueError("The evaluation dataset must be a non-empty list of questions.")
-    items = []
-    for position, entry in enumerate(raw, start=1):
-        if not isinstance(entry, dict) or not str(entry.get("question", "")).strip():
-            raise ValueError(f"Dataset entry {position} has no question.")
-        answerable = entry.get("answerable", True) is not False
-        if answerable:
-            expected_answer = str(entry.get("expected_answer", "")).strip()
-            expected_source = str(entry.get("expected_source", "")).strip()
-            if not expected_answer or not expected_source:
-                raise ValueError(f"Dataset entry {position} is answerable but has no expected answer or expected source.")
-            if not (SAMPLE_DOCS_DIR / expected_source).is_file():
-                raise ValueError(f"Dataset entry {position} expects the source '{expected_source}', which is not a sample document.")
-        items.append({**entry, "answerable": answerable})
+    items, errors = validate_entries(raw, sample_sources())
+    if errors:
+        first = errors[0]
+        where = f"Dataset entry {first['row']}" if first["row"] is not None else "The dataset"
+        raise ValueError(f"{where}: {first['message']}")
     return items
 
 
@@ -354,13 +354,21 @@ def _ratio_row(label: str, ratio: Optional[dict], unit: str) -> str:
     return f"| {label} | {ratio['pct']}% | {ratio['ci_low']}% – {ratio['ci_high']}% | {ratio['count']}/{ratio['total']} {unit} |"
 
 
-def render_report(metrics: dict, cases: list[dict], generated_at: str) -> str:
+def _dataset_label(dataset: Optional[dict]) -> str:
+    if dataset is None or dataset.get("kind") != eval_runs.DATASET_CUSTOM:
+        return "Default dataset (bundled with Prism)"
+    return f"Custom question set \u201c{_cell(dataset.get('name') or 'Untitled')}\u201d"
+
+
+def render_report(metrics: dict, cases: list[dict], generated_at: str, dataset: Optional[dict] = None) -> str:
     confidence = metrics["confidence"]
     lines = [
         "# Prism Evaluation Report",
         "",
         f"Generated {generated_at}. {metrics['questions_evaluated']} of {metrics['questions_total']} questions evaluated "
         f"against a corpus of {metrics['corpus_documents']} documents ({metrics['corpus_chunks']} chunks).",
+        "",
+        f"**Question set**: {_dataset_label(dataset)}.",
         "",
         "## Summary",
         "",
@@ -411,9 +419,9 @@ def render_report(metrics: dict, cases: list[dict], generated_at: str) -> str:
     return "\n".join(lines)
 
 
-async def run_evaluation(hooks: Optional[EvalHooks] = None) -> dict:
+async def run_evaluation(hooks: Optional[EvalHooks] = None, dataset: Optional[list[dict]] = None, dataset_info: Optional[dict] = None) -> dict:
     hooks = hooks or EvalHooks()
-    dataset = load_dataset()
+    dataset = dataset if dataset is not None else load_dataset()
     total = len(dataset)
     async with AsyncSessionLocal() as db:
         corpus = await ingest_sample_docs(db)
@@ -448,7 +456,7 @@ async def run_evaluation(hooks: Optional[EvalHooks] = None) -> dict:
 
     generated_at = _now().isoformat()
     return {
-        "content": render_report(metrics, cases, generated_at),
+        "content": render_report(metrics, cases, generated_at, dataset_info),
         "metrics": metrics,
         "cases": cases,
         "generated_at": generated_at,
@@ -456,9 +464,10 @@ async def run_evaluation(hooks: Optional[EvalHooks] = None) -> dict:
 
 
 class _JobReporter:
-    def __init__(self, db: AsyncSession, job_id: str):
+    def __init__(self, db: AsyncSession, job_id: str, run_id: Optional[uuid.UUID] = None):
         self.db = db
         self.job_id = job_id
+        self.run_id = run_id
         self.lock = asyncio.Lock()
         self.stage = "ingesting"
         self.progress = {"completed": 0, "total": 0}
@@ -471,6 +480,8 @@ class _JobReporter:
                 self.stage,
                 {"progress": dict(self.progress), "heartbeat": _now().isoformat()},
             )
+            if self.run_id is not None:
+                await eval_runs.touch_heartbeat(self.db, self.run_id)
 
     async def heartbeat(self) -> None:
         await self._publish()
@@ -488,28 +499,76 @@ class _JobReporter:
         return EvalHooks(progress=self.update, heartbeat=self.heartbeat, cancelled=self.cancelled)
 
 
-async def run_eval_job(job_id: str) -> None:
+async def _resolve_dataset(db: AsyncSession, run: Optional[EvaluationRun]) -> tuple[list[dict], dict]:
+    if run is None or run.dataset_kind != eval_runs.DATASET_CUSTOM:
+        return load_dataset(), dict(DEFAULT_DATASET_INFO)
+    question_set = await db.get(QuestionSet, run.question_set_id, populate_existing=True) if run.question_set_id is not None else None
+    if question_set is None:
+        raise ValueError("The question set was deleted before the evaluation could start.")
+    items, errors = validate_entries(question_set.questions, sample_sources())
+    if errors:
+        first = errors[0]
+        raise ValueError(f"The question set is no longer valid (row {first['row']}): {first['message']}")
+    info = {"kind": eval_runs.DATASET_CUSTOM, "name": question_set.name, "question_set_id": str(question_set.id)}
+    return items, info
+
+
+async def _record_interruption(job_id: str, run_id: Optional[uuid.UUID]) -> None:
     async with AsyncSessionLocal() as db:
-        try:
-            if await is_job_cancelled(db, job_id):
-                return
-            if not settings.groq_api_key:
-                await set_job_error(db, job_id, "GROQ_API_KEY is not set on the server, so answers cannot be generated or graded.")
-                return
-            await set_job_stage(db, job_id, "ingesting")
-            reporter = _JobReporter(db, job_id)
-            await reporter.heartbeat()
-            report = await run_evaluation(reporter.hooks())
-            await set_job_result(db, job_id, report)
-        except EvaluationCancelled:
-            return
-        except Exception as exc:
-            logger.exception("evaluation run failed", extra={"job_id": job_id})
+        await set_job_error(db, job_id, eval_runs.INTERRUPTED_MESSAGE)
+        if run_id is not None:
+            await eval_runs.mark_failed(db, run_id, eval_runs.INTERRUPTED_MESSAGE)
+
+
+async def run_eval_job(job_id: str) -> None:
+    run_id: Optional[uuid.UUID] = None
+    try:
+        async with AsyncSessionLocal() as db:
+            run = await eval_runs.get_run_by_job(db, job_id)
+            run_id = run.id if run is not None else None
             try:
-                await db.rollback()
-            except Exception:
-                pass
-            await set_job_error(db, job_id, str(exc) or "The evaluation run failed unexpectedly.")
+                if await is_job_cancelled(db, job_id):
+                    if run_id is not None:
+                        await eval_runs.mark_cancelled(db, run_id)
+                    return
+                if not settings.groq_api_key:
+                    message = "GROQ_API_KEY is not set on the server, so answers cannot be generated or graded."
+                    await set_job_error(db, job_id, message)
+                    if run_id is not None:
+                        await eval_runs.mark_failed(db, run_id, message)
+                    return
+                if run_id is not None and not await eval_runs.mark_running(db, run_id):
+                    return
+                await set_job_stage(db, job_id, "ingesting")
+                reporter = _JobReporter(db, job_id, run_id)
+                await reporter.heartbeat()
+                dataset, dataset_info = await _resolve_dataset(db, run)
+                report = await run_evaluation(reporter.hooks(), dataset=dataset, dataset_info=dataset_info)
+                if await is_job_cancelled(db, job_id):
+                    if run_id is not None:
+                        await eval_runs.mark_cancelled(db, run_id)
+                    return
+                stored = {**report, "dataset": dataset_info}
+                await set_job_result(db, job_id, stored)
+                if run_id is not None:
+                    await eval_runs.mark_complete(db, run_id, report["metrics"])
+            except EvaluationCancelled:
+                if run_id is not None:
+                    await eval_runs.mark_cancelled(db, run_id)
+                return
+            except Exception as exc:
+                logger.exception("evaluation run failed", extra={"job_id": job_id})
+                try:
+                    await db.rollback()
+                except Exception:
+                    pass
+                message = str(exc) or "The evaluation run failed unexpectedly."
+                await set_job_error(db, job_id, message)
+                if run_id is not None:
+                    await eval_runs.mark_failed(db, run_id, message)
+    except asyncio.CancelledError:
+        await asyncio.shield(_record_interruption(job_id, run_id))
+        raise
 
 
 def _is_stale(job: Job) -> bool:
@@ -539,13 +598,18 @@ async def latest_eval_job(db: AsyncSession) -> Optional[Job]:
     if job is not None and _is_stale(job):
         await set_job_error(db, str(job.id), STALE_MESSAGE)
         await db.refresh(job)
+        await eval_runs.settle_active_runs(db)
     return job
 
 
 async def latest_eval_report(db: AsyncSession) -> Optional[dict]:
+    custom_jobs = select(EvaluationRun.job_id).where(
+        EvaluationRun.dataset_kind == eval_runs.DATASET_CUSTOM,
+        EvaluationRun.job_id.is_not(None),
+    )
     stmt = (
         select(Job)
-        .where(Job.session_id.is_(None), Job.status == "complete")
+        .where(Job.session_id.is_(None), Job.status == "complete", Job.id.not_in(custom_jobs))
         .order_by(Job.created_at.desc())
         .limit(1)
         .execution_options(populate_existing=True)
