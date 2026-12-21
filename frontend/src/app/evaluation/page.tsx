@@ -8,10 +8,16 @@ import type { Components } from "react-markdown";
 import { useQueryClient } from "@tanstack/react-query";
 import { S, C } from "@/lib/styles";
 import Skeleton from "@/components/ui/Skeleton";
-import { ApiError, type EvalRatio } from "@/lib/api";
+import { ApiError, type EvalRatio, type EvalStatusResponse } from "@/lib/api";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { evalReportQueryKey, evalStatusQueryKey, useEvalReport, useEvalStatus, useRunEvalReport } from "@/lib/queries/generations";
 import { toast } from "@/lib/toast";
+import EvalTrends from "@/components/eval/EvalTrends";
+import EvalRunHistory from "@/components/eval/EvalRunHistory";
+import QuestionSets from "@/components/eval/QuestionSets";
+import DatasetBadge, { datasetText } from "@/components/eval/DatasetBadge";
+import { evalRunsQueryKey, useEvalRunReport } from "@/lib/queries/evalRuns";
+import type { EvalRunReport, EvalRunSummary } from "@/lib/evalRuns";
 import { getCurrentUser } from "@/lib/auth";
 import { loadNotificationPrefs } from "@/lib/preferences";
 import {
@@ -73,6 +79,17 @@ const markdownComponents: Components = {
   tr: ({ children }) => <tr>{children}</tr>,
 };
 
+interface EvalAccessInfo {
+  can_run: boolean;
+  reason: string | null;
+}
+
+const ACCESS_REASONS: Record<string, string> = {
+  not_authorized: "Your account is not approved to start evaluations. Ask the Prism administrator for access.",
+  per_user_hourly: "You have reached your hourly limit for starting evaluations.",
+  daily_cap: "The daily limit for evaluation runs has been reached.",
+};
+
 function ratioValue(r: EvalRatio | null | undefined) {
   return r ? `${r.pct}%` : "—";
 }
@@ -87,7 +104,11 @@ export default function EvaluationPage() {
   const statusQuery = useEvalStatus();
   const runMutation = useRunEvalReport();
   const [startedJobId, setStartedJobId] = useState<string | null>(null);
+  const [selectedRun, setSelectedRun] = useState<EvalRunSummary | null>(null);
   const handledJobRef = useRef<string | null>(null);
+  const startedKindRef = useRef<"default" | "custom">("default");
+  const selectedReport = useEvalRunReport(selectedRun?.id ?? null);
+  const access = (statusQuery.data as (EvalStatusResponse & { access?: EvalAccessInfo }) | undefined)?.access;
 
   const job = statusQuery.data?.job ?? null;
   const jobActive = job !== null && (job.status === "pending" || job.status === "processing");
@@ -106,14 +127,21 @@ export default function EvaluationPage() {
     if (job.status === "complete") {
       handledJobRef.current = job.job_id;
       if (loadNotificationPrefs(getCurrentUser()?.id).evaluationComplete) {
-        toast.success("Evaluation complete", "The report has been regenerated with fresh results.");
+        if (startedKindRef.current === "custom") {
+          toast.success("Evaluation complete", "The results are in the run history below.");
+        } else {
+          toast.success("Evaluation complete", "The report has been regenerated with fresh results.");
+        }
       }
       queryClient.invalidateQueries({ queryKey: evalReportQueryKey });
+      queryClient.invalidateQueries({ queryKey: evalRunsQueryKey });
     } else if (job.status === "failed") {
       handledJobRef.current = job.job_id;
+      queryClient.invalidateQueries({ queryKey: evalRunsQueryKey });
       toast.error("Evaluation failed", job.error || "The evaluation run did not complete successfully.");
     } else if (job.status === "cancelled") {
       handledJobRef.current = job.job_id;
+      queryClient.invalidateQueries({ queryKey: evalRunsQueryKey });
       toast.info("Evaluation cancelled");
     }
   }, [job, startedJobId, queryClient]);
@@ -121,12 +149,14 @@ export default function EvaluationPage() {
   useEffect(() => {
     if (job && job.status === "complete" && startedJobId === null) {
       queryClient.invalidateQueries({ queryKey: evalReportQueryKey });
+      queryClient.invalidateQueries({ queryKey: evalRunsQueryKey });
     }
   }, [job?.job_id, job?.status]);
 
   async function handleRerun() {
     try {
       const res = await runMutation.mutateAsync();
+      startedKindRef.current = "default";
       setStartedJobId(res.job_id);
       await queryClient.invalidateQueries({ queryKey: evalStatusQueryKey });
       toast.info("Evaluation started", "This ingests the sample dataset and runs the full harness. It can take several minutes.");
@@ -134,6 +164,15 @@ export default function EvaluationPage() {
       toast.error("Could not start evaluation", err instanceof Error ? err.message : "Please try again.");
     }
   }
+
+  function handleCustomRunStarted(jobId: string) {
+    startedKindRef.current = "custom";
+    setStartedJobId(jobId);
+    queryClient.invalidateQueries({ queryKey: evalStatusQueryKey });
+  }
+
+  const reportDataset = (data as EvalRunReport | undefined)?.dataset;
+  const selectedErrorMessage = selectedReport.isError ? (selectedReport.error instanceof Error ? selectedReport.error.message : "The report could not be loaded.") : null;
 
   const statCards = [
     { label: "Recall@1", value: ratioValue(metrics?.recall_at_1), sub: ratioSub(metrics?.recall_at_1, "questions"), icon: Target },
@@ -189,7 +228,7 @@ export default function EvaluationPage() {
             <span style={{ ...S.tagIndigo, marginBottom: 12, display: "inline-block" }}>Evaluation</span>
             <h1 style={{ ...S.heading, fontSize: 38, marginTop: 10, marginBottom: 6 }}>System Evaluation</h1>
             <p style={{ color: C.textSec, fontSize: 15 }}>
-              Results from the backend evaluation harness{data?.generated_at ? ` · generated ${new Date(data.generated_at).toLocaleString()}` : ""}.
+              Results from the backend evaluation harness{data?.generated_at ? ` · generated ${new Date(data.generated_at).toLocaleString()}` : ""}{data ? ` · ${datasetText(reportDataset)}` : ""}.
             </p>
           </div>
           <div className="pr-eval-actions">
@@ -372,6 +411,56 @@ export default function EvaluationPage() {
             </motion.div>
           </>
         )}
+
+        {selectedRun && (
+          <div style={{ ...S.card, padding: 26, marginBottom: 28 }} aria-live="polite">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap", marginBottom: 18 }}>
+              <div>
+                <div style={{ fontFamily: "'DM Serif Display',Georgia,serif", fontSize: 20, color: C.text, marginBottom: 6 }}>Selected run report</div>
+                <DatasetBadge dataset={selectedRun.dataset} />
+              </div>
+              <button
+                onClick={() => setSelectedRun(null)}
+                style={{ ...S.btnSecondary, padding: "7px 14px", fontSize: 12.5 }}
+              >
+                Close report
+              </button>
+            </div>
+            {selectedReport.isLoading && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-5/6" />
+                <Skeleton className="h-4 w-3/4" />
+              </div>
+            )}
+            {selectedErrorMessage && (
+              <div role="alert" style={{ fontSize: 13.5, color: C.textSec }}>
+                {selectedErrorMessage}{" "}
+                <button onClick={() => selectedReport.refetch()} style={{ color: C.accent, fontWeight: 700, background: "none", border: "none", cursor: "pointer", fontFamily: "inherit" }}>
+                  Retry
+                </button>
+              </div>
+            )}
+            {selectedReport.data && (
+              <div style={{ maxWidth: "100%", overflowX: "hidden" }}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                  {selectedReport.data.content}
+                </ReactMarkdown>
+              </div>
+            )}
+          </div>
+        )}
+
+        <EvalTrends />
+
+        <EvalRunHistory selectedRunId={selectedRun?.id ?? null} onSelectRun={setSelectedRun} />
+
+        <QuestionSets
+          evalActive={isRunning}
+          canRun={access ? access.can_run || access.reason === null : true}
+          cannotRunReason={access && !access.can_run && access.reason ? ACCESS_REASONS[access.reason] ?? "You cannot start evaluations right now." : null}
+          onRunStarted={handleCustomRunStarted}
+        />
 
       </motion.div>
     </main>
