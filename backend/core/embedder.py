@@ -89,7 +89,7 @@ def _build_bm25(chunks: list):
 def embed_chunks(texts: list[str]) -> np.ndarray:
     if not texts:
         return np.zeros((0, EMBED_DIM), dtype="float32")
-    raw = list(_get_embedding_model().embed(texts))
+    raw = list(_get_embedding_model().embed(texts, batch_size=1))
     embeddings = np.array(raw, dtype="float32")
     embeddings = _normalize_rows(embeddings)
     return embeddings.astype("float32")
