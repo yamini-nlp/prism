@@ -22,6 +22,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from main import app
+from core.config import settings
 from core.db import AsyncSessionLocal, init_db, engine
 from core.limiter import limiter
 from core.models import EvaluationRun, Job, QuestionSet
@@ -41,6 +42,11 @@ def _reset_rate_limiter_state():
     limiter.reset()
     yield
     limiter.reset()
+
+
+@pytest.fixture
+def without_reranker(monkeypatch):
+    monkeypatch.setattr(settings, "reranker_enabled", False)
 
 
 @pytest_asyncio.fixture
