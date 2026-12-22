@@ -4,9 +4,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import delete
 
+from core.embedder import chunk_text
 from core.jobs import create_job, set_job_progress
 from core.models import Job
 from eval import evaluate
+
+pytestmark = pytest.mark.usefixtures("without_reranker")
 
 
 def make_case(index, answerable=True, rank=1, verdict="correct", abstained=False, confidence=80.0, total=2, supported=2, unsupported=0, status="evaluated"):
@@ -96,8 +99,21 @@ def test_load_dataset_rejects_unknown_expected_source(tmp_path, monkeypatch):
 
 def test_load_dataset_marks_unanswerable_entries():
     items = evaluate.load_dataset()
-    assert sum(1 for i in items if not i["answerable"]) == 5
+    assert sum(1 for i in items if not i["answerable"]) == 14
     assert all(i["answerable"] for i in items if i.get("expected_source"))
+
+
+def test_corpus_has_more_chunks_than_top_k_so_recall_can_fail():
+    chunks = {path.name: len(chunk_text(path.read_text(encoding="utf-8"))) for path in evaluate.SAMPLE_DOCS_DIR.glob("*.txt")}
+    assert chunks["reservoir_field_notes.txt"] > 1
+    assert chunks["bakery_manual_scan.txt"] > 1
+    assert sum(chunks.values()) > evaluate.TOP_K
+
+
+def test_every_sample_document_is_covered_by_both_question_kinds():
+    items = evaluate.load_dataset()
+    assert {i["expected_source"] for i in items if i["answerable"]} == evaluate.sample_sources()
+    assert {i["topic"] for i in items if not i["answerable"]} == evaluate.sample_sources()
 
 
 def test_parse_verdict_accepts_fenced_and_rejects_unknown():
@@ -122,16 +138,16 @@ async def test_full_run_returns_the_shape_the_evaluation_page_reads(mock_groq, m
     metrics = report["metrics"]
 
     assert set(report) == {"content", "metrics", "cases", "generated_at"}
-    assert seen[0] == (0, 45) and seen[-1] == (45, 45)
-    assert metrics["questions_total"] == 45
-    assert metrics["recall_at_5"]["total"] == 40
-    assert metrics["abstention_accuracy"]["total"] == 5
+    assert seen[0] == (0, 64) and seen[-1] == (64, 64)
+    assert metrics["questions_total"] == 64
+    assert metrics["recall_at_5"]["total"] == 50
+    assert metrics["abstention_accuracy"]["total"] == 14
     for key in ("recall_at_1", "recall_at_3", "recall_at_5", "answer_accuracy", "groundedness", "hallucination_rate", "abstention_accuracy"):
         ratio = metrics[key]
         if ratio is not None:
             assert set(ratio) == {"count", "total", "pct", "ci_low", "ci_high"}
     assert set(metrics["confidence"]) == {"mean", "when_correct", "when_not_correct"}
-    assert [c["index"] for c in report["cases"]] == list(range(1, 46))
+    assert [c["index"] for c in report["cases"]] == list(range(1, 65))
     assert all({"index", "status", "total_claims", "supported_claims"} <= set(c) for c in report["cases"])
 
 
