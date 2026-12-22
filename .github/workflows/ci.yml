@@ -79,7 +79,10 @@ jobs:
           REDIS_URL: redis://localhost:6379/1
           OTEL_TRACES_ENABLED: "false"
         run: |
-          pytest --cov=core --cov=routes --cov-report=term-missing --cov-fail-under=65
+          pytest --cov=core --cov=routes --cov-report=term-missing --cov-fail-under=86
+
+      - name: Enforce coverage on auth, ingest and summary routes
+        run: coverage report --include=routes/auth.py,routes/ingest.py,routes/summary.py --fail-under=95
 
   frontend-checks:
     runs-on: ubuntu-latest
