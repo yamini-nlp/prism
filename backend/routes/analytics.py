@@ -1,12 +1,110 @@
-from fastapi import APIRouter, Depends
+import json
+import logging
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.auth import get_current_user, get_session_id
 from core.models import User, Document, Job, Generation, Verification
 from core.db import get_db
 from core.metrics import get_metrics, get_route_metrics
+from core.errors import AppError
+from core.limiter import limiter
+from core.verifier import is_abstention, summarize_grounding
+from eval.retrieval_benchmark import benchmark_lock, run_retrieval_benchmark
+
+logger = logging.getLogger("prism")
 
 router = APIRouter()
+
+BENCHMARK_RATE_LIMIT = "4/minute"
+
+
+def summarize_quality(generations, verifications) -> dict:
+    latest: dict = {}
+    for generation_id, claims, created_at in verifications:
+        current = latest.get(generation_id)
+        if current is None or created_at >= current[1]:
+            latest[generation_id] = (claims or [], created_at)
+    claims = [claim for items, _ in latest.values() for claim in items]
+    stats = summarize_grounding(claims)
+    answers_with_claims = [items for items, _ in latest.values() if items]
+    flagged = sum(1 for items in answers_with_claims if any(c.get("label") == "unsupported" for c in items))
+    abstained = sum(1 for answer, _, _, _ in generations if is_abstention(answer))
+    scored = [float(score) for answer, score, _, _ in generations if not is_abstention(answer)]
+    cited = sum(1 for _, _, citations, _ in generations if citations)
+
+    def share(count: int, total: int):
+        return round(count / total * 100, 1) if total else None
+
+    return {
+        "answers": len(generations),
+        "answers_with_claims": len(answers_with_claims),
+        "answers_with_unsupported_claim": flagged,
+        "unsupported_answer_rate": share(flagged, len(answers_with_claims)),
+        "abstained": abstained,
+        "abstention_rate": share(abstained, len(generations)),
+        "answers_with_citations": cited,
+        "citation_rate": share(cited, len(generations)),
+        "mean_confidence": round(sum(scored) / len(scored), 1) if scored else None,
+        "claims": {
+            "total": stats["total_claims"],
+            "supported": stats["supported_count"],
+            "uncertain": stats["uncertain_count"],
+            "unsupported": stats["unsupported_count"],
+            "contradicted": stats["contradicted_count"],
+            "model_checked": sum(1 for c in claims if c.get("method") == "llm"),
+        },
+        "supported_rate": share(stats["supported_count"], stats["total_claims"]),
+        "last_answer_at": max((created for _, _, _, created in generations), default=None),
+    }
+
+
+@router.get(
+    "/quality",
+    summary="Answer quality from your own questions",
+    description="Claim support, abstention, citation and confidence figures computed from the stored answers of the current user.",
+)
+async def get_answer_quality(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    session_id = get_session_id(current_user)
+    generations = (
+        await db.execute(
+            select(Generation.answer, Generation.confidence_score, Generation.citations, Generation.created_at)
+            .where(Generation.session_id == session_id)
+        )
+    ).all()
+    verifications = (
+        await db.execute(
+            select(Verification.generation_id, Verification.claims, Verification.created_at)
+            .where(Verification.session_id == session_id, Verification.generation_id.is_not(None))
+        )
+    ).all()
+    result = summarize_quality(generations, verifications)
+    if result["last_answer_at"] is not None:
+        result["last_answer_at"] = result["last_answer_at"].isoformat()
+    return result
+
+
+@router.post(
+    "/retrieval-benchmark",
+    summary="Measure retrieval on the bundled dataset",
+    description="Index the bundled sample documents, run every answerable question through the retrieval methods and stream progress and results as newline-delimited JSON. No language model is called.",
+)
+@limiter.limit(BENCHMARK_RATE_LIMIT)
+async def retrieval_benchmark(request: Request, current_user: User = Depends(get_current_user)):
+    if benchmark_lock.locked():
+        raise AppError("A benchmark is already running. Try again when it finishes.", code="benchmark_busy", status_code=409)
+
+    async def stream():
+        try:
+            async for event in run_retrieval_benchmark():
+                yield json.dumps(event) + "\n"
+        except Exception:
+            logger.exception("retrieval benchmark failed")
+            yield json.dumps({"type": "error", "message": "The benchmark failed on the server. Check the server logs."}) + "\n"
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no"})
 
 
 def _average_by_date(rows):
