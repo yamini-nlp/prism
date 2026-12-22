@@ -261,7 +261,9 @@ export default function EvaluationPage() {
             <Loader2 size={16} color={C.accent} style={{ animation: "spin 0.7s linear infinite" }} />
             <div style={{ flex: 1 }}>
             <p style={{ fontSize: 13.5, color: C.textSec }}>
-              Evaluation {job?.status === "processing" && progress ? `in progress — ${progress.completed} of ${progress.total} questions` : "is starting"}. The report below will refresh automatically once it finishes.
+              {statusQuery.isError
+                ? "The server is not responding. It may be asleep or restarting. Still trying…"
+                : `Evaluation ${job?.status === "processing" && progress ? `in progress — ${progress.completed} of ${progress.total} questions` : "is starting"}. The report below will refresh automatically once it finishes.`}
             </p>
             <div style={{ height: 6, borderRadius: 99, background: C.border, overflow: "hidden", marginTop: 10 }} role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
               <div style={{ height: "100%", width: `${progressPct}%`, background: C.accent, transition: "width 0.4s ease" }} />
