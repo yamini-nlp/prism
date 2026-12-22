@@ -27,6 +27,7 @@ from core.config import settings
 from core.db import AsyncSessionLocal, engine
 from core.embedder import chunk_text, embed_and_store, reset_storage
 from core.jobs import is_job_cancelled, set_job_error, set_job_progress, set_job_result, set_job_stage
+from core.llm_config import VERIFIER_MODEL, judge_request_options
 from core.models import EvaluationRun, Generation, Job, QuestionSet
 from core.question_sets import validate_entries
 from core.rag import DEFAULT_MODEL, client, stream_rag
@@ -51,7 +52,6 @@ JUDGE_ATTEMPTS = 3
 RETRYABLE_CODES = frozenset({"generation_rate_limited", "generation_timeout", "retrieval_timeout"})
 DEFAULT_RETRY_WAIT_SECONDS = 8.0
 MAX_RETRY_WAIT_SECONDS = 60.0
-JUDGE_MODEL = DEFAULT_MODEL
 DEFAULT_DATASET_INFO = {"kind": eval_runs.DATASET_DEFAULT, "name": eval_runs.DEFAULT_DATASET_NAME, "question_set_id": None}
 
 JUDGE_PROMPT = (
@@ -68,6 +68,27 @@ Heartbeat = Callable[[], Awaitable[None]]
 
 class EvaluationCancelled(Exception):
     pass
+
+
+class JudgeUnavailableError(RuntimeError):
+    pass
+
+
+JUDGE_FATAL_ERRORS = (
+    groq.AuthenticationError,
+    groq.BadRequestError,
+    groq.NotFoundError,
+    groq.PermissionDeniedError,
+)
+
+
+def evaluation_models() -> dict:
+    judge = settings.eval_judge_model.strip()
+    if not judge:
+        raise ValueError("EVAL_JUDGE_MODEL is empty. Set it to a Groq model other than the generator.")
+    if judge.lower() in {DEFAULT_MODEL.lower(), VERIFIER_MODEL.lower()}:
+        raise ValueError(f"EVAL_JUDGE_MODEL is '{judge}', which also generates or verifies answers. Choose a different model.")
+    return {"generator": DEFAULT_MODEL, "verifier": VERIFIER_MODEL, "judge": judge}
 
 
 async def _ignore_progress(completed: int, total: int) -> None:
@@ -231,15 +252,16 @@ async def _judge(item: dict, answer: str, heartbeat: Heartbeat) -> tuple[str, st
             ),
         },
     ]
+    judge = evaluation_models()["judge"]
     last_error = "no reply"
     for attempt in range(1, JUDGE_ATTEMPTS + 1):
         try:
             response = await client.chat.completions.create(
-                model=JUDGE_MODEL,
+                model=judge,
                 messages=messages,
                 temperature=0.0,
                 max_tokens=1024,
-                extra_body={"reasoning_effort": "low"},
+                extra_body=judge_request_options(judge),
             )
             return _parse_verdict(response.choices[0].message.content or "")
         except groq.RateLimitError as exc:
@@ -247,6 +269,11 @@ async def _judge(item: dict, answer: str, heartbeat: Heartbeat) -> tuple[str, st
             if attempt < JUDGE_ATTEMPTS:
                 await heartbeat()
                 await asyncio.sleep(_wait_seconds(exc.response.headers.get("retry-after"), attempt))
+        except JUDGE_FATAL_ERRORS as exc:
+            raise JudgeUnavailableError(
+                f"The judge model '{judge}' was rejected by Groq (HTTP {exc.status_code}). "
+                "Check that EVAL_JUDGE_MODEL names a model your GROQ_API_KEY can use."
+            ) from exc
         except ValueError as exc:
             last_error = str(exc)
     raise RuntimeError(f"The judge model did not return a usable verdict: {last_error}.")
@@ -301,6 +328,8 @@ async def _evaluate_item(index: int, item: dict, heartbeat: Heartbeat) -> dict:
             "uncertain_claims": labels.count("uncertain"),
             "unsupported_claims": labels.count("unsupported") + labels.count("contradicted"),
         })
+    except JudgeUnavailableError:
+        raise
     except Exception as exc:
         case["error"] = str(exc) or exc.__class__.__name__
         logger.warning("evaluation question %s failed: %s", index, case["error"])
@@ -362,6 +391,7 @@ def _dataset_label(dataset: Optional[dict]) -> str:
 
 def render_report(metrics: dict, cases: list[dict], generated_at: str, dataset: Optional[dict] = None) -> str:
     confidence = metrics["confidence"]
+    models = metrics.get("models") or {}
     lines = [
         "# Prism Evaluation Report",
         "",
@@ -369,6 +399,12 @@ def render_report(metrics: dict, cases: list[dict], generated_at: str, dataset: 
         f"against a corpus of {metrics['corpus_documents']} documents ({metrics['corpus_chunks']} chunks).",
         "",
         f"**Question set**: {_dataset_label(dataset)}.",
+        "",
+        f"**Generator model**: {_cell(models.get('generator') or 'not recorded')}",
+        "",
+        f"**Judge model**: {_cell(models.get('judge') or 'not recorded')}",
+        "",
+        f"**Verifier model**: {_cell(models.get('verifier') or 'not recorded')}",
         "",
         "## Summary",
         "",
@@ -410,10 +446,11 @@ def render_report(metrics: dict, cases: list[dict], generated_at: str, dataset: 
         "## Definitions",
         "",
         "- **Recall@k**: share of answerable questions whose expected source appears in the top k retrieved chunks.",
-        "- **Answer accuracy**: share of answerable questions whose generated answer a judge model marked correct against the reference answer.",
+        "- **Answer accuracy**: share of answerable questions whose generated answer the judge model named above, which is not the generator, marked correct against the reference answer.",
         "- **Groundedness**: share of claims in generated answers that the verifier labelled supported by the retrieved context.",
         "- **Hallucination rate**: share of answers containing at least one claim the verifier labelled unsupported.",
         "- **Abstention accuracy**: share of unanswerable questions where the system declined to answer.",
+        "- **Verifier caveat**: groundedness and hallucination rate come from the verifier model, which is the same model as the generator, so they are not an independent check.",
         "",
     ]
     return "\n".join(lines)
@@ -423,6 +460,7 @@ async def run_evaluation(hooks: Optional[EvalHooks] = None, dataset: Optional[li
     hooks = hooks or EvalHooks()
     dataset = dataset if dataset is not None else load_dataset()
     total = len(dataset)
+    models = evaluation_models()
     async with AsyncSessionLocal() as db:
         corpus = await ingest_sample_docs(db)
 
@@ -430,6 +468,7 @@ async def run_evaluation(hooks: Optional[EvalHooks] = None, dataset: Optional[li
     semaphore = asyncio.Semaphore(CONCURRENCY)
     stop = asyncio.Event()
     completed = 0
+    judge_failures: list[JudgeUnavailableError] = []
 
     async def worker(position: int, item: dict) -> None:
         nonlocal completed
@@ -439,17 +478,24 @@ async def run_evaluation(hooks: Optional[EvalHooks] = None, dataset: Optional[li
             if await hooks.cancelled():
                 stop.set()
                 return
-            results[position] = await _evaluate_item(position + 1, item, hooks.heartbeat)
+            try:
+                results[position] = await _evaluate_item(position + 1, item, hooks.heartbeat)
+            except JudgeUnavailableError as exc:
+                judge_failures.append(exc)
+                stop.set()
+                return
             completed += 1
             await hooks.progress(completed, total)
 
     await hooks.progress(0, total)
     await asyncio.gather(*(worker(position, item) for position, item in enumerate(dataset)))
+    if judge_failures:
+        raise judge_failures[0]
     if stop.is_set():
         raise EvaluationCancelled()
 
     cases = [c for c in results if c is not None]
-    metrics = compute_metrics(cases, corpus)
+    metrics = {**compute_metrics(cases, corpus), "models": models}
     if metrics["questions_evaluated"] == 0:
         first_error = next((c["error"] for c in cases if c["error"]), "unknown error")
         raise RuntimeError(f"No question could be evaluated. First error: {first_error}")
@@ -646,6 +692,8 @@ def main() -> None:
         ratio = metrics[key]
         print(f"{label}: {ratio['count']}/{ratio['total']} ({ratio['pct']}%)" if ratio else f"{label}: no data")
     print(f"Mean MRR: {metrics['mrr']}")
+    print(f"Generator model: {metrics['models']['generator']}")
+    print(f"Judge model: {metrics['models']['judge']}")
     print(f"Report written to {REPORT_PATH}")
 
 
