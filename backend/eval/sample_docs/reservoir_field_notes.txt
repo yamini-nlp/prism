@@ -1,0 +1,45 @@
+KESTREL HOLLOW RESERVOIR — MONITORING NOTES (working copy, do NOT circulate)
+compiled from field book + 2 emails + voice memo. spelling as found.
+
+Attendees (site walk, 3 Apr): P. Raman, D. Okafor, Lena V., "the new intern" (Sam?)
+Weather: overcast, light wind frm the NW, rained the night before so the inlet was running brown.
+
+--- item 1: stations ---
+We sample at four fixed points. Stn 1 = inlet (below the old mill weir). Stn 2 = mid-lake buoy. Stn 3 = dam face, sampled from the gantry. Stn 4 = the north cove, which everyone still calls "the Elbow" bc of its shape. Lena wants to add a 5th station near the boathouse; not approved yet, budget question, parked.
+
+--- item 2: dissolved oxygen ---
+Sonde readings at the mid-lake buoy, surface then bottom. Surface was fine (9ish mg/L). Bottom reading was very low, D.O. says 2.1 mg/L at 14 m, which he thinks is the start of summer stratification come early. NOTE intern wrote 12.1 in the field book — that is a transcription slip, the sonde log says 2.1. Use 2.1.
+Action: D. Okafor to re-profile in two weeks.
+
+--- item 3: the algae question ---
+Greenish scum along the Elbow. Raman's first guess was filamentous green algae. Microscope check on 5 Apr (email below) says no: it is mostly Microcystis, a cyanobacterium, so it can produce toxins and we have to treat it as a public health matter not just a nuisance.
+
+> From: lab   Sent: 5 Apr   Re: Elbow sample
+> mostly Microcystis colonies. minor diatoms. recommend toxin screen before anyone swims.
+
+Decision (by phone, 6 Apr): swimming at the north cove is closed until two consecutive toxin screens come back below the guideline. One clean result is not enough. Fishing from the bank stays open.
+
+--- item 4: intake depth ---
+The draw-off for the treatment works was at 6 m all winter. Proposal to lower it to 9 m so we pull water from under the bloom. Raman says agreed; Lena says only "agreed in principle" and wants the oxygen profile first, since deeper water may carry more manganese. >> FINAL per email of 8 Apr: intake moves to 8 m, not 9 m. Ignore the 9 m figure in the minutes.
+
+--- item 5: rainfall + inflow ---
+Gauge at the keeper's cottage logged 41 mm in the 48 hrs before the walk. Inflow at the weir roughly doubled. Turbidity at Stn 1 was 38 NTU against a normal spring value of under 10. This washes phosphorus in from the sheep pasture upstream, which is the likely driver of the bloom (likely, not proven).
+
+--- item 6: equipment ---
+The yellow sonde (serial ends 0472) is reading pH about 0.3 high compared with the bench meter. Do not use its pH values until recalibrated. Its oxygen and temperature channels checked out OK.
+The boat outboard needs a new impeller. Sam to order. Again.
+
+--- item 7: the old weir ---
+Heritage officer phoned about the mill weir. It was built in 1887 and is listed, so any fish pass works need written consent first. This pushes the fish pass to next financial year at the earliest.
+
+--- item 8: who tells whom ---
+Public notices for the swimming closure: Lena. Water company liaison: Raman. Website: nobody volunteered, so Raman again by default. Signs to go up at both the slipway and the footpath gate, not just the slipway, people walk in from the gate.
+
+--- loose ends / scribbles ---
+* "ask about cormorants" (no context, nobody remembers)
+* secchi disk depth 1.2 m at buoy, was 3.4 m same week last yr
+* next full meeting moved from the 17th to the 24th April, room 2 at the depot
+* Raman leave wk of 1 May, D. Okafor deputising for sign-off
+* temp at buoy surface 11.8 C, at 14 m 7.2 C
+
+ends
