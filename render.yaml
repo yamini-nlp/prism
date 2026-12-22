@@ -28,6 +28,8 @@ services:
         sync: false
       - key: RERANKER_ENABLED
         value: "false"
+      - key: EVAL_JUDGE_MODEL
+        value: qwen/qwen3.8-27b
       - key: EVAL_ADMIN_EMAILS
         sync: false
       - key: EVAL_USER_MAX_RUNS_PER_HOUR
