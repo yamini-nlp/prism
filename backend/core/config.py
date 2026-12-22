@@ -4,6 +4,8 @@ from typing import List, Optional
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from core.llm_config import DEFAULT_JUDGE_MODEL
+
 _DEFAULT_ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,https://prism-nine-tau.vercel.app"
 _DEV_ENVIRONMENTS = {"development", "dev", "test", "testing", "local"}
 EVAL_SCHEDULER_TOKEN_MIN_LENGTH = 16
@@ -37,6 +39,7 @@ class Settings(BaseSettings):
     otel_exporter_otlp_insecure: bool = Field(default=True, alias="OTEL_EXPORTER_OTLP_INSECURE")
     otel_traces_enabled: bool = Field(default=False, alias="OTEL_TRACES_ENABLED")
     reranker_enabled: bool = Field(default=True, alias="RERANKER_ENABLED")
+    eval_judge_model: str = Field(default=DEFAULT_JUDGE_MODEL, alias="EVAL_JUDGE_MODEL")
     eval_admin_emails: str = Field(default="", alias="EVAL_ADMIN_EMAILS")
     eval_user_max_runs_per_hour: int = Field(default=2, ge=1, alias="EVAL_USER_MAX_RUNS_PER_HOUR")
     eval_daily_cap: int = Field(default=5, ge=1, alias="EVAL_DAILY_CAP")
