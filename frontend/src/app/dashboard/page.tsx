@@ -91,7 +91,6 @@ export default function DashboardPage() {
   const evalQuery = useEvalReport({ refetchInterval: 15_000, refetchIntervalInBackground: true });
 
   const isLoading = documentsQuery.isLoading || analyticsQuery.isLoading;
-  const isRefetching = documentsQuery.isRefetching || analyticsQuery.isRefetching || evalQuery.isRefetching;
   const isError = documentsQuery.isError || analyticsQuery.isError;
 
   const analytics = analyticsQuery.data;
@@ -173,7 +172,7 @@ export default function DashboardPage() {
   ];
 
   return (
-    <main style={{ flex: 1, padding: "40px 48px", overflowY: "auto", background: C.bg }}>
+    <main className="pr-page" style={{ flex: 1, padding: "40px 48px", overflowY: "auto", background: C.bg }}>
       <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
 
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 32, flexWrap: "wrap", gap: 16 }}>
@@ -190,11 +189,10 @@ export default function DashboardPage() {
           </div>
           <motion.button
             whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.95 }}
-            onClick={() => { documentsQuery.refetch(); analyticsQuery.refetch(); evalQuery.refetch(); }}
-            disabled={isRefetching}
+            onClick={() => window.location.reload()}
             style={{ ...S.btnSecondary, marginTop: 8, display: "flex", alignItems: "center", gap: 6 }}
           >
-            <RefreshCw size={13} style={{ animation: isRefetching ? "spin 1s linear infinite" : "none" }} />
+            <RefreshCw size={13} />
             Refresh
           </motion.button>
         </div>
