@@ -123,6 +123,6 @@ async def job_belongs_to_session(db: AsyncSession, job_id: str, session_id: str)
     job = await db.get(Job, job_uuid, populate_existing=True)
     if job is None:
         return None
-    if job.session_id is None:
-        return True
-    return job.session_id == session_id
+    if job.session_id is not None:
+        return job.session_id == session_id
+    return job.started_by_user_id is not None and session_id == f"user-{job.started_by_user_id}"
