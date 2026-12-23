@@ -278,3 +278,29 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 .fade-up { animation: fadeUp 0.45s ease both; }
+
+#main-content > main { min-width: 0; overflow-wrap: break-word; }
+#main-content .grid > * { min-width: 0; }
+
+@media (max-width: 900px) {
+  #main-content > main.pr-page { padding: 24px 20px !important; }
+  .pr-ws-pad { padding-left: 16px !important; padding-right: 16px !important; }
+}
+
+@media (max-width: 640px) {
+  #main-content > main h1 { font-size: 28px !important; }
+  .pr-popover {
+    position: fixed !important;
+    left: 12px !important;
+    right: 12px !important;
+    bottom: 12px !important;
+    width: auto !important;
+    max-height: 60dvh;
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  #main-content > main.pr-page { padding: 18px 14px !important; }
+  .pr-auth-card { padding: 28px 20px !important; }
+}
