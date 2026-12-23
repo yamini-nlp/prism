@@ -235,7 +235,7 @@ export default function PaperSummaryPage() {
   const running = phase === "running";
 
   return (
-    <main style={{ flex: 1, padding: "40px 48px", overflowY: "auto", maxWidth: 900, background: "var(--bg-base)" }}>
+    <main className="pr-page" style={{ flex: 1, padding: "40px 48px", overflowY: "auto", maxWidth: 900, background: "var(--bg-base)" }}>
       <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
         <div className="tag tag-indigo" style={{ marginBottom: 16 }}>
           Paper Summary
