@@ -516,13 +516,13 @@ export default function WorkspacePage() {
       <style>{`@keyframes prism-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }`}</style>
       <main style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", background: C.bg }}>
 
-        <div style={{ padding: "20px 36px", background: C.surface, borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div className="pr-ws-pad" style={{ padding: "20px 36px", background: C.surface, borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
             <div>
               <span style={{ ...S.tagIndigo, marginBottom: 7, display: "inline-block" }}>Workspace</span>
               <h1 style={{ ...S.heading, fontSize: 26, marginTop: 8 }}>Query your research</h1>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <div style={{ fontSize: 12, color: C.textMuted, display: "flex", alignItems: "center", gap: 6 }}>
                 {generationSettings.status === "ready" && settings ? (
                   <>
@@ -549,7 +549,7 @@ export default function WorkspacePage() {
           </div>
         </div>
 
-        <div style={{ flex: 1, overflowY: "auto", padding: "26px 36px", display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="pr-ws-pad" style={{ flex: 1, overflowY: "auto", padding: "26px 36px", display: "flex", flexDirection: "column", gap: 16 }}>
           {showEmptyState && noDocuments && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ textAlign: "center", marginTop: 60 }}>
               <div style={{ width: 52, height: 52, borderRadius: 14, background: C.surface, border: `1px solid ${C.border}`, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 16px" }}>
@@ -667,11 +667,11 @@ export default function WorkspacePage() {
           <div ref={bottomRef} />
         </div>
 
-        <div style={{ padding: "16px 36px 20px", background: "#ffffff", borderTop: "1px solid rgba(0,0,0,0.09)", flexShrink: 0 }}>
+        <div className="pr-ws-pad" style={{ padding: "16px 36px 20px", background: "#ffffff", borderTop: "1px solid rgba(0,0,0,0.09)", flexShrink: 0 }}>
           <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
             <textarea
               style={{
-                flex: 1, resize: "none", minHeight: 48, maxHeight: 140,
+                flex: 1, minWidth: 0, resize: "none", minHeight: 48, maxHeight: 140,
                 background: "#ffffff", border: "1.5px solid rgba(0,0,0,0.18)",
                 borderRadius: 11, padding: "12px 15px",
                 fontSize: 14, color: "#111110", fontFamily: "inherit",
