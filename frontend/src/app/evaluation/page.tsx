@@ -211,7 +211,6 @@ export default function EvaluationPage() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
           <div>
             <h2 style={titleStyle}>Retrieval benchmark</h2>
-            <p style={noteStyle}>Runs the bundled questions through Prism&apos;s retrieval code. No language model is called, so it uses no API quota.</p>
           </div>
           <button onClick={handleRun} disabled={running} style={running ? S.btnPrimaryDisabled : S.btnPrimary}>
             {running ? <Loader2 size={13} style={{ animation: "spin 0.7s linear infinite" }} /> : <PlayCircle size={13} />}
