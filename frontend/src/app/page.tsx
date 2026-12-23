@@ -53,7 +53,7 @@ const NAV_LINKS = [
 
 const TRUST_STRIP = [
   { label: "Retrieval", value: "Dense + BM25, fused" },
-  { label: "Generation", value: "Llama 3.3 70B · Groq" },
+  { label: "Generation", value: "GPT-OSS 120B · Groq" },
   { label: "Verification", value: "Per claim, per sentence" },
   { label: "Stages", value: "4, source to verified answer" },
 ];
@@ -66,29 +66,29 @@ const PROBLEMS = [
 ];
 
 const FEATURES = [
-  { t: "Multi-format ingestion", d: "PDF, DOCX, DOC, TXT, URLs, and pasted text all flow through the same chunking and embedding pipeline, tracked through a background job.", icon: Upload, c: GOLD },
-  { t: "Hybrid retrieval", d: "Dense embeddings and BM25 keyword search are fused with reciprocal rank fusion, then reordered by a cross-encoder reranker.", icon: SplitSquareVertical, c: ROSE },
-  { t: "Claim-level verification", d: "Every sentence in an answer is scored against its retrieved evidence and labeled supported, uncertain, or unsupported.", icon: ShieldCheck, c: TEAL },
+  { t: "Multi-format ingestion", d: "PDF, DOCX, TXT, URLs, and pasted text all flow through the same chunking and embedding pipeline, tracked through a background job.", icon: Upload, c: GOLD },
+  { t: "Hybrid retrieval", d: "Dense embeddings and BM25 keyword search are fused with reciprocal rank fusion, with an optional cross-encoder reranker.", icon: SplitSquareVertical, c: ROSE },
+  { t: "Claim-level verification", d: "Claims in each answer are checked against its retrieved evidence and labeled supported, uncertain, or unsupported.", icon: ShieldCheck, c: TEAL },
   { t: "Structured summarization", d: "TLDR, key concepts, methodology, results, and limitations returned as one brief instead of a wall of text.", icon: Layers, c: BLUE },
-  { t: "Retrieval transparency", d: "Inspect the exact chunks, source documents, and similarity scores behind every answer, not just the final text.", icon: FileSearch, c: TEAL },
-  { t: "Evaluation harness", d: "Run recall@5, mean reciprocal rank, and groundedness metrics against your own workspace whenever you need a check.", icon: BarChart3, c: ROSE },
+  { t: "Retrieval transparency", d: "Inspect the chunks each answer cites, their source documents and relevance scores.", icon: FileSearch, c: TEAL },
+  { t: "Evaluation harness", d: "Measure retrieval recall and MRR on bundled questions, and see claim support for your own answers.", icon: BarChart3, c: ROSE },
 ];
 
 const PIPELINE = [
-  { n: "01", t: "Ingest", d: "Upload a PDF, DOCX, DOC, or TXT file, fetch a URL, or paste raw text. Content is verified against its file signature, chunked, and embedded with all-MiniLM-L6-v2.", icon: Upload, c: GOLD },
-  { n: "02", t: "Retrieve", d: "A query runs against dense vector search and BM25 keyword search in parallel, merged with reciprocal rank fusion, then reordered by a cross-encoder.", icon: Search, c: ROSE },
-  { n: "03", t: "Generate", d: "Llama 3.3 70B on Groq answers strictly from the retrieved chunks. Every fact carries an inline source marker tied to the exact chunk it came from.", icon: Sparkles, c: TEAL },
-  { n: "04", t: "Verify", d: "The answer is split into individual claims and matched against the retrieved context, then labeled supported, uncertain, or unsupported with a confidence score.", icon: ShieldCheck, c: BLUE },
+  { n: "01", t: "Ingest", d: "Upload a PDF, DOCX, or TXT file, fetch a URL, or paste raw text. Content is verified against its file signature, chunked, and embedded with all-MiniLM-L6-v2.", icon: Upload, c: GOLD },
+  { n: "02", t: "Retrieve", d: "A query runs against dense vector search and BM25 keyword search in parallel, and merged with reciprocal rank fusion. A cross-encoder can rerank the results when enabled.", icon: Search, c: ROSE },
+  { n: "03", t: "Generate", d: "GPT-OSS 120B on Groq is instructed to answer only from the retrieved chunks and to cite them inline.", icon: Sparkles, c: TEAL },
+  { n: "04", t: "Verify", d: "The answer is split into individual claims and checked against the retrieved context, then labeled supported, uncertain, or unsupported with a confidence score.", icon: ShieldCheck, c: BLUE },
 ];
 
 const PRODUCT_PAGES = [
   { label: "Dashboard", icon: LayoutDashboard, d: "Live metrics across documents, generations, and verifications." },
   { label: "Ingest", icon: Upload, d: "Add sources by upload, URL, or pasted text, with staged job tracking." },
-  { label: "Library", icon: BookOpen, d: "Every ingested document, searchable and sortable by size and chunks." },
+  { label: "Library", icon: BookOpen, d: "Every ingested document, searchable by title and filtered by type." },
   { label: "Workspace", icon: MessageSquare, d: "Query your research in plain language, grounded in your documents." },
-  { label: "Source Trace", icon: GitBranch, d: "See the retrieved chunks and similarity scores behind any answer." },
+  { label: "Source Trace", icon: GitBranch, d: "See the cited chunks and relevance scores behind any answer." },
   { label: "Verification", icon: ShieldCheck, d: "Review each claim, labeled supported, uncertain, or unsupported." },
-  { label: "Evaluation", icon: BarChart3, d: "Run recall, MRR, and groundedness metrics across your workspace." },
+  { label: "Evaluation", icon: BarChart3, d: "Benchmark retrieval and review claim support for your answers." },
   { label: "Settings", icon: Settings, d: "Manage your account, profile, and password from one place." },
 ];
 
@@ -100,16 +100,16 @@ const USE_CASES = [
 ];
 
 const BENEFITS = [
-  { t: "Trust every answer", d: "Confidence scores and claim-level verification mean nothing gets cited without a traceable source.", c: GOLD },
+  { t: "Trust every answer", d: "Citations, confidence scores and claim checks help you decide what to trust.", c: GOLD },
   { t: "Read less, know more", d: "Structured summaries surface methodology, results, and limitations without a full read-through.", c: ROSE },
-  { t: "Full transparency", d: "Source Trace shows the exact chunks and similarity scores behind every answer.", c: TEAL },
-  { t: "Fast, grounded answers", d: "Hybrid retrieval and reranking run in the background, so answers stay quick and evidenced.", c: BLUE },
+  { t: "Full transparency", d: "Source Trace shows the chunks an answer cites and their relevance scores.", c: TEAL },
+  { t: "Fast, grounded answers", d: "Hybrid retrieval finds evidence in your documents before an answer is written.", c: BLUE },
 ];
 
 const COMPARISON = [
   { cap: "Answer grounding", generic: "Opaque, trust the model", prism: "Every claim checked against retrieved evidence" },
-  { cap: "Source visibility", generic: "Rarely shown", prism: "Full chunk-level similarity scores exposed" },
-  { cap: "Retrieval method", generic: "Keyword or single-vector search", prism: "Dense + BM25 fused, then cross-encoder reranked" },
+  { cap: "Source visibility", generic: "Rarely shown", prism: "Chunk-level relevance scores shown" },
+  { cap: "Retrieval method", generic: "Keyword or single-vector search", prism: "Dense + BM25 fused, with optional reranking" },
   { cap: "Summarization", generic: "One generic paragraph", prism: "Structured: TLDR, concepts, methods, results, limitations" },
   { cap: "Verification", generic: "None, or manual", prism: "Per claim, per sentence, built into the pipeline" },
 ];
@@ -120,8 +120,8 @@ const STACK = [
   { t: "Postgres + pgvector", d: "Storage & embeddings", icon: Database },
   { t: "all-MiniLM-L6-v2", d: "Dense retrieval", icon: SplitSquareVertical },
   { t: "BM25", d: "Lexical retrieval", icon: Search },
-  { t: "Cross-encoder", d: "Final reranking", icon: Braces },
-  { t: "Llama 3.3 70B", d: "Generation via Groq", icon: Sparkles },
+  { t: "Cross-encoder", d: "Optional reranking", icon: Braces },
+  { t: "GPT-OSS 120B", d: "Generation via Groq", icon: Sparkles },
   { t: "JWT sessions", d: "Signed authentication", icon: Lock },
 ];
 
@@ -129,15 +129,15 @@ const SECURITY_POINTS = [
   "Session-scoped, signed JWT authentication on every request",
   "Inference provider keys never reach the browser",
   "Documents and chunks are isolated per account, never pooled",
-  "No third-party tracking of ingested document content",
+  "Retrieved passages are sent to Groq to write and check answers",
 ];
 
 const FAQ = [
-  { q: "What file formats does Prism support?", a: "PDF, DOCX, DOC, and TXT uploads, URLs, and pasted raw text, all through the same ingestion pipeline." },
-  { q: "How does Prism prevent hallucinated answers?", a: "Every sentence in a generated answer is split out and matched against the retrieved evidence, then labeled supported, uncertain, or unsupported with a confidence score." },
-  { q: "What retrieval method does Prism use?", a: "Dense vector search and BM25 keyword search run in parallel, are merged with reciprocal rank fusion, then reordered by a cross-encoder before the top-k chunks reach generation." },
-  { q: "What LLM generates the answers?", a: "Llama 3.3 70B, served via Groq, constrained to answer strictly from retrieved chunks with inline source markers." },
-  { q: "Can I see which passages an answer came from?", a: "Yes. Source Trace shows every retrieved chunk, its source document, and its similarity score for any given answer." },
+  { q: "What file formats does Prism support?", a: "PDF, DOCX, and TXT uploads, URLs, and pasted raw text, all through the same ingestion pipeline." },
+  { q: "How does Prism prevent hallucinated answers?", a: "It reduces the risk but cannot remove it. Claims in each answer are checked against the retrieved evidence and labeled supported, uncertain, or unsupported." },
+  { q: "What retrieval method does Prism use?", a: "Dense vector search and BM25 keyword search run in parallel, are merged with reciprocal rank fusion, and the top-k chunks are passed to generation. A cross-encoder reranker can be enabled." },
+  { q: "What LLM generates the answers?", a: "GPT-OSS 120B by default, or GPT-OSS 20B, served via Groq and instructed to answer from retrieved chunks with inline source markers." },
+  { q: "Can I see which passages an answer came from?", a: "Yes. Source Trace shows the chunks an answer cites, and can also show the unused ones." },
   { q: "Is Prism multi-user?", a: "Yes. Accounts are session-scoped with signed JWT authentication, and documents are isolated per account." },
 ];
 
@@ -724,12 +724,12 @@ export default function LandingPage() {
             </div>
             <div className="pz-footer-col">
               <div className="pz-footer-col-h">Company</div>
-              <a href="https://github.com/yamini-nlp" target="_blank" rel="noreferrer">Built by Yamini G</a><span className="pz-footer-static">Privacy policy</span><span className="pz-footer-static">Terms of service</span>
+              <a href="https://github.com/yamini-nlp" target="_blank" rel="noreferrer">Built by Yamini G</a>
             </div>
           </div>
           <div className="pz-footer-bottom">
             <span className="pz-footer-tag">© 2026 Prism. All rights reserved.</span>
-            <span className="pz-footer-tag">Next.js · FastAPI · Llama 3.3 70B on Groq</span>
+            <span className="pz-footer-tag">Next.js · FastAPI · GPT-OSS on Groq</span>
           </div>
         </div>
       </footer>
