@@ -226,7 +226,7 @@ export default function SettingsPage() {
   const memberSince = user?.created_at ? new Date(user.created_at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : null;
 
   return (
-    <main style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
+    <main className="pr-page" style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
       <style>{`
         .pr-settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:22px; align-items:start; }
         .pr-settings-col { display:flex; flex-direction:column; gap:20px; }
