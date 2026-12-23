@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Upload, BookOpen, MessageSquare,
-  GitBranch, ShieldCheck, BarChart3, Settings,
+  GitBranch, ShieldCheck, BarChart3, Settings, FileText,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AUTH_ROUTES } from "./routes";
@@ -15,6 +15,7 @@ export const navLinks: NavLink[] = [
   { href: "/dashboard",    label: "Dashboard",    icon: LayoutDashboard },
   { href: "/ingest",       label: "Ingest",       icon: Upload },
   { href: "/library",      label: "Library",      icon: BookOpen },
+  { href: "/paper-summary", label: "Paper Summary", icon: FileText },
   { href: "/workspace",    label: "Workspace",    icon: MessageSquare },
   { href: "/source-trace", label: "Source Trace", icon: GitBranch },
   { href: "/verification", label: "Verification", icon: ShieldCheck },
