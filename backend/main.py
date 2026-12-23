@@ -1,3 +1,4 @@
+import hmac
 import time
 import uuid
 import re
@@ -24,12 +25,12 @@ from core.models import User
 from core.limiter import limiter
 from core.jobs import get_job, cancel_job, job_belongs_to_session
 from core.db import get_db, engine
-from core.config import settings
+from core.config import settings, METRICS_TOKEN_MIN_LENGTH
 from core.security import decode_token
 from core.logging_config import setup_logging, log_request
 from core.metrics import record_request, generate_prometheus_metrics
 from core.tracing import setup_tracing
-from core.errors import NotFoundError, register_exception_handlers
+from core.errors import AppError, NotFoundError, register_exception_handlers
 from core.eval_guard import describe_eval_access
 from eval import evaluate as eval_module
 
@@ -218,11 +219,13 @@ class CoreMiddleware:
             finished_at = status_holder["finished_at"] or time.perf_counter()
             latency_ms = round((finished_at - start) * 1000, 2)
             route = path
+            matched_route = scope.get("route")
+            metric_label = getattr(matched_route, "path", None) or "unmatched"
             session_id = headers.get(b"x-session-id")
             session_id = session_id.decode("latin-1") if session_id else None
             try:
                 user_id = _extract_user_id_from_headers(headers)
-                record_request(route, latency_ms, status_holder["status_code"])
+                record_request(metric_label, latency_ms, status_holder["status_code"])
                 log_request(
                     logger,
                     request_id=request_id,
@@ -476,9 +479,15 @@ def health():
     "/metrics",
     tags=["operational"],
     summary="Service metrics",
-    description="Aggregate request and cache metrics collected since process start, in Prometheus text exposition format.",
+    description="Aggregate request and cache metrics collected since process start, in Prometheus text exposition format. Authenticate with the header 'Authorization: Bearer <METRICS_TOKEN>'.",
 )
-def metrics():
+def metrics(request: Request):
+    token = settings.metrics_token_clean
+    if len(token) < METRICS_TOKEN_MIN_LENGTH:
+        raise NotFoundError("Metrics are not enabled.")
+    supplied = request.headers.get("authorization", "")
+    if not hmac.compare_digest(supplied.encode("utf-8"), f"Bearer {token}".encode("utf-8")):
+        raise AppError("A valid metrics token is required.", code="unauthorized", status_code=401)
     return PlainTextResponse(generate_prometheus_metrics(), media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
@@ -491,7 +500,7 @@ def metrics():
 async def get_eval_report(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     report = await eval_module.latest_eval_report(db)
     if report is None:
-        raise NotFoundError("No evaluation has completed yet. Run one from the Evaluation page.")
+        raise NotFoundError("No evaluation has completed yet. Start one with POST /eval-report/run.")
     return report
 
 
