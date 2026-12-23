@@ -137,3 +137,4 @@ def _fail_fast_on_missing_secrets(current_settings: "Settings") -> None:
 
 settings = Settings()
 _fail_fast_on_missing_secrets(settings)
+
