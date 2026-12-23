@@ -119,6 +119,7 @@ function LoginForm() {
       <form
         onSubmit={handleSubmit(onSubmit)}
         noValidate
+        className="pr-auth-card"
         style={{
           position: "relative",
           width: "100%",
