@@ -2,7 +2,8 @@ import asyncio
 import io
 import ipaddress
 import socket
-from urllib.parse import urljoin, urlparse
+from typing import Optional
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
@@ -25,36 +26,68 @@ router = APIRouter()
 MAX_REDIRECTS = 5
 
 
-async def ensure_public_url(url: str) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+def _is_public_address(value: str) -> bool:
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_global and not address.is_multicast
+
+
+async def resolve_public_url(url: str) -> list[str]:
+    try:
+        target = httpx.URL(url)
+    except httpx.InvalidURL:
+        raise ValidationAppError("Enter a valid http or https URL.")
+    if target.scheme not in ("http", "https") or not target.host:
         raise ValidationAppError("Enter a valid http or https URL.")
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(parsed.hostname, None, type=socket.SOCK_STREAM)
+        infos = await asyncio.get_running_loop().getaddrinfo(target.raw_host.decode("ascii"), None, type=socket.SOCK_STREAM)
     except (socket.gaierror, UnicodeError):
         raise ValidationAppError("Could not resolve the URL's host name.")
-    for info in infos:
-        if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
-            raise ValidationAppError("URLs pointing to private or local network addresses are not allowed.")
+    addresses = list(dict.fromkeys(info[4][0].split("%")[0] for info in infos))
+    if not addresses or not all(_is_public_address(address) for address in addresses):
+        raise ValidationAppError("URLs pointing to private or local network addresses are not allowed.")
+    return addresses
+
+
+async def ensure_public_url(url: str) -> None:
+    await resolve_public_url(url)
+
+
+async def _fetch_from_address(url: str, address: str) -> tuple[Optional[str], Optional[httpx.Response]]:
+    target = httpx.URL(url)
+    headers = {"User-Agent": "Mozilla/5.0", "Host": target.netloc.decode("ascii")}
+    extensions = {"sni_hostname": target.raw_host.decode("ascii")}
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, trust_env=False) as client:
+        async with client.stream("GET", target.copy_with(host=address), headers=headers, extensions=extensions) as response:
+            location = response.headers.get("location")
+            if response.is_redirect and location:
+                return urljoin(url, location), None
+            response.raise_for_status()
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > settings.max_upload_size_bytes:
+                    raise ValidationAppError("The page at this URL is too large to ingest.")
+            content_type = {"content-type": response.headers.get("content-type", "")}
+            request = httpx.Request("GET", url)
+            return None, httpx.Response(response.status_code, headers=content_type, content=bytes(body), request=request)
 
 
 async def fetch_url(url: str) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-        for _ in range(MAX_REDIRECTS + 1):
-            await ensure_public_url(url)
-            async with client.stream("GET", url, headers={"User-Agent": "Mozilla/5.0"}) as response:
-                location = response.headers.get("location")
-                if response.is_redirect and location:
-                    url = urljoin(url, location)
-                    continue
-                response.raise_for_status()
-                body = bytearray()
-                async for chunk in response.aiter_bytes():
-                    body.extend(chunk)
-                    if len(body) > settings.max_upload_size_bytes:
-                        raise ValidationAppError("The page at this URL is too large to ingest.")
-                headers = {"content-type": response.headers.get("content-type", "")}
-                return httpx.Response(response.status_code, headers=headers, content=bytes(body), request=response.request)
+    for _ in range(MAX_REDIRECTS + 1):
+        addresses = await resolve_public_url(url)
+        for position, address in enumerate(addresses, start=1):
+            try:
+                redirect, response = await _fetch_from_address(url, address)
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if position == len(addresses):
+                    raise
+        if response is not None:
+            return response
+        if redirect is not None:
+            url = redirect
     raise ValidationAppError("The URL redirected too many times.")
 
 
