@@ -1,4 +1,5 @@
 import os
+import secrets
 from typing import List, Optional
 
 from pydantic import Field, field_validator
@@ -9,6 +10,13 @@ from core.llm_config import DEFAULT_JUDGE_MODEL
 _DEFAULT_ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,https://prism-nine-tau.vercel.app"
 _DEV_ENVIRONMENTS = {"development", "dev", "test", "testing", "local"}
 EVAL_SCHEDULER_TOKEN_MIN_LENGTH = 16
+METRICS_TOKEN_MIN_LENGTH = 16
+_PUBLIC_JWT_SECRETS = {
+    "dev-insecure-secret-change-me",
+    "change_this_to_a_long_random_secret",
+    "any_random_string_for_local_dev",
+    "paste_a_long_random_string_here",
+}
 _SECRET_ENV_VARS_REQUIRED_IN_PRODUCTION = [
     "GROQ_API_KEY",
     "JWT_SECRET_KEY",
@@ -28,7 +36,8 @@ class Settings(BaseSettings):
         alias="DATABASE_URL",
     )
     redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
-    jwt_secret_key: str = Field(default="dev-insecure-secret-change-me", alias="JWT_SECRET_KEY")
+    jwt_secret_key: str = Field(default="", alias="JWT_SECRET_KEY", validate_default=True)
+    metrics_token: Optional[str] = Field(default=None, alias="METRICS_TOKEN")
     jwt_access_token_expire_minutes: int = Field(default=30, alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES")
     jwt_refresh_token_expire_days: int = Field(default=30, alias="JWT_REFRESH_TOKEN_EXPIRE_DAYS")
     max_upload_size_bytes: int = Field(default=20 * 1024 * 1024, alias="MAX_UPLOAD_SIZE_BYTES")
@@ -69,6 +78,13 @@ class Settings(BaseSettings):
             return "redis://" + value
         return value
 
+    @field_validator("jwt_secret_key", mode="after")
+    @classmethod
+    def _replace_unsafe_jwt_secret(cls, value: str) -> str:
+        if not value.strip() or value.strip() in _PUBLIC_JWT_SECRETS:
+            return secrets.token_urlsafe(48)
+        return value
+
     @property
     def is_development(self) -> bool:
         return self.environment.lower() in _DEV_ENVIRONMENTS
@@ -76,6 +92,10 @@ class Settings(BaseSettings):
     @property
     def eval_scheduler_token_clean(self) -> str:
         return (self.eval_scheduler_token or "").strip()
+
+    @property
+    def metrics_token_clean(self) -> str:
+        return (self.metrics_token or "").strip()
 
     @property
     def eval_admin_email_set(self) -> frozenset[str]:
