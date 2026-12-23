@@ -46,7 +46,7 @@ confidence         = claim_support x evidence_relevance x 100
 
 ## What is and is not calibrated
 
-The formula is derived, not fitted. It is monotonic and bounded, but it has not been fitted to ground-truth outcomes. To check it, run the evaluation page and compare "mean confidence when correct" with "when not correct". A gap means the score discriminates. If you want probabilities that match observed accuracy, the next step is to fit a Platt or isotonic mapping on the evaluation results.
+The formula is derived, not fitted. It is monotonic and bounded, but it has not been fitted to ground-truth outcomes. To check it, run `python -m eval.evaluate` from the `backend` folder and compare the mean confidence of correct answers with that of the other answers in `eval/report.md`. A gap means the score discriminates. If you want probabilities that match observed accuracy, the next step is to fit a Platt or isotonic mapping on the evaluation results.
 
 ## Known limits
 
