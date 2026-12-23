@@ -446,7 +446,7 @@ export default function WorkspacePage() {
             streaming: false,
             errored: true,
           } : msg));
-          setError(e.message || "Failed to fetch. Make sure the backend is running on port 8000.");
+          setError(e.message || "Failed to fetch. The server may be waking up. Please try again.");
         },
       }
     );
@@ -572,7 +572,7 @@ export default function WorkspacePage() {
               </div>
               <div style={{ fontFamily: "'DM Serif Display',Georgia,serif", fontSize: 24, color: C.text, marginBottom: 7 }}>Ask anything</div>
               <p style={{ fontSize: 13.5, color: C.textMuted, maxWidth: 360, margin: "0 auto 26px" }}>
-                Answers are grounded in your ingested documents. Every claim is cited.
+                Answers are grounded in your ingested documents. Check the citations before relying on them.
               </p>
               <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
                 {SUGGESTIONS.map(s => (
