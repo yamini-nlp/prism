@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { REFRESH_COOKIE_NAME, refreshCookieOptions } from "@/lib/cookies";
+import { isSameOrigin } from "@/lib/origin";
 
 export const maxDuration = 90;
 export const dynamic = "force-dynamic";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE_URL = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const TOTAL_BUDGET_MS = 82000;
 const HEALTH_ATTEMPT_TIMEOUT_MS = 5000;
 const HEALTH_POLL_DELAY_MS = 3000;
@@ -59,6 +60,10 @@ async function fetchBackendRefresh(refreshToken: string, timeoutMs: number): Pro
 }
 
 export async function POST(request: NextRequest) {
+  if (!isSameOrigin(request)) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
+
   const refreshToken = request.cookies.get(REFRESH_COOKIE_NAME)?.value;
 
   if (!refreshToken) {
