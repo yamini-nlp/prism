@@ -143,7 +143,7 @@ async def invalidate_session_cache(session_id: str) -> None:
     await delete_cache_prefix(f"generate:{session_id}:")
 
 
-def chunk_text(text: str, chunk_size: int = 400, overlap: int = 50) -> list[str]:
+def chunk_text(text: str, chunk_size: int = 160, overlap: int = 30) -> list[str]:
     text = re.sub(r'\s+', ' ', text).strip()
     words = text.split()
     result, start = [], 0
