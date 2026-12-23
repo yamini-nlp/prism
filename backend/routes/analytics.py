@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.auth import get_current_user, get_session_id
 from core.models import User, Document, Job, Generation, Verification
 from core.db import get_db
+from core.config import settings
 from core.metrics import get_metrics, get_route_metrics
 from core.errors import AppError
 from core.limiter import limiter
@@ -128,7 +129,7 @@ def _bucket_by_date(timestamps):
 @router.get(
     "/summary",
     summary="Aggregate analytics summary",
-    description="Aggregate document, generation, verification, background job, and request-latency metrics for the current session, computed from existing application and operational data.",
+    description="Aggregate document, generation, verification, and background job figures for the current session. Server-wide request latency is included only for accounts in EVAL_ADMIN_EMAILS.",
 )
 async def get_analytics_summary(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     session_id = get_session_id(current_user)
@@ -167,8 +168,9 @@ async def get_analytics_summary(current_user: User = Depends(get_current_user), 
         )
     ).scalar() or 0
 
-    route_metrics = get_route_metrics()
-    overall_metrics = get_metrics()
+    is_admin = (current_user.email or "").lower() in settings.eval_admin_email_set
+    route_metrics = get_route_metrics() if is_admin else {}
+    overall_metrics = get_metrics() if is_admin else {"total_requests": 0, "average_latency_ms": 0.0}
     latency_by_route = [
         {
             "route": route,
