@@ -16,6 +16,7 @@ const PALETTE = ["#5b5ef4", "#3b82f6", "#d4622a", "#3d9970"];
 
 function sourceLabel(sourceType: string) {
   if (sourceType === "pdf") return "PDF";
+  if (sourceType === "docx") return "DOCX";
   if (sourceType === "url") return "URL";
   if (sourceType === "text") return "Text";
   return sourceType.charAt(0).toUpperCase() + sourceType.slice(1);
@@ -96,7 +97,7 @@ export default function LibraryPage() {
   const errorMessage = isError ? (error instanceof Error ? error.message : "Could not load your library.") : null;
 
   return (
-    <main style={{ flex:1, padding:"38px 46px", overflowY:"auto", background:C.bg }}>
+    <main className="pr-page" style={{ flex:1, padding:"38px 46px", overflowY:"auto", background:C.bg }}>
       <motion.div initial={{ opacity:0, y:14 }} animate={{ opacity:1, y:0 }} transition={{ duration:0.4 }}>
 
         <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"space-between", marginBottom:28, flexWrap:"wrap", gap:16 }}>
@@ -115,7 +116,7 @@ export default function LibraryPage() {
         </div>
 
         <div style={{ display:"flex", gap:12, marginBottom:8, alignItems:"center", flexWrap:"wrap" }}>
-          <div style={{ position:"relative", width:280 }}>
+          <div style={{ position:"relative", width:"min(280px, 100%)" }}>
             <Search size={14} color={C.textMuted} style={{ position:"absolute", left:12, top:"50%", transform:"translateY(-50%)", pointerEvents:"none" }} />
             <input
               style={{ ...S.input, paddingLeft:36, height:40, borderColor: errors.search ? C.red : undefined }}
@@ -166,7 +167,7 @@ export default function LibraryPage() {
         )}
 
         {isLoading && (
-          <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(330px,1fr))", gap:18 }}>
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(min(330px, 100%),1fr))", gap:18 }}>
             {[0, 1, 2].map(i => (
               <div key={i} style={{ ...S.card, padding:24, display:"flex", flexDirection:"column", gap:14 }}>
                 <div style={{ display:"flex", alignItems:"flex-start", gap:13 }}>
@@ -188,7 +189,7 @@ export default function LibraryPage() {
         )}
 
         {!isLoading && !isError && (
-          <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(330px,1fr))", gap:18 }}>
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(min(330px, 100%),1fr))", gap:18 }}>
             {filtered.map((doc, i) => {
               const color = PALETTE[i % PALETTE.length];
               return (
