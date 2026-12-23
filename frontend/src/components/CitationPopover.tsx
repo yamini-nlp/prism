@@ -75,6 +75,7 @@ export default function CitationPopover({ index, citation }: CitationPopoverProp
       {open && (
         <div
           id={panelId}
+          className="pr-popover"
           role="group"
           aria-label={`Source ${index}: ${citation.source}`}
           style={{
