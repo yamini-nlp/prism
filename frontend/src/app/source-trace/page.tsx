@@ -59,6 +59,14 @@ function truncate(text: string, max: number): string {
   return trimmed.slice(0, max).trim() + "…";
 }
 
+function citedCitations(record: GenerationRecord): Citation[] {
+  const numbers = new Set<number>();
+  for (const match of record.content.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)) {
+    match[1].split(",").forEach(part => numbers.add(Number(part)));
+  }
+  return record.citations.filter((_, i) => numbers.has(i + 1));
+}
+
 function toRecord(g: PersistedGeneration): GenerationRecord {
   return {
     id: g.id,
@@ -72,7 +80,7 @@ function toRecord(g: PersistedGeneration): GenerationRecord {
 
 function LoadingSkeleton() {
   return (
-    <div style={{ padding: "22px 38px" }}>
+    <div style={{ padding: "22px clamp(16px, 4vw, 38px)" }}>
       <style>{`@keyframes pr-pulse { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
       <div style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 640 }}>
         <div style={{ height: 14, width: 160, borderRadius: 6, background: C.border, animation: "pr-pulse 1.4s ease-in-out infinite" }} />
@@ -95,6 +103,7 @@ export default function SourceTracePage() {
   const { data, isLoading, isError, error, refetch } = useGenerations();
   const [selectedId, setSelectedId] = useState<string>("");
   const [selectedChunkId, setSelectedChunkId] = useState<string>("");
+  const [showAll, setShowAll] = useState(false);
   const pendingChunkRef = useRef<string | null>(null);
   const linkHandledRef = useRef(false);
 
@@ -135,20 +144,22 @@ export default function SourceTracePage() {
   }, [generations]);
 
   const selected = generations.find(g => g.id === selectedId) || null;
-  const results = selected?.citations ?? [];
+  const retrieved = selected?.citations ?? [];
+  const cited = selected ? citedCitations(selected) : [];
+  const results = showAll ? retrieved : cited;
+  const sourceNumber = (id: string) => retrieved.findIndex(r => r.id === id) + 1;
+  const unusedCount = retrieved.length - cited.length;
 
   useEffect(() => {
-    if (results.length > 0) {
-      const pending = pendingChunkRef.current;
-      pendingChunkRef.current = null;
-      if (pending && results.some(r => r.id === pending)) {
-        setSelectedChunkId(pending);
-        return;
-      }
-      setSelectedChunkId(prev => (results.some(r => r.id === prev) ? prev : results[0].id));
-    } else {
-      setSelectedChunkId("");
+    const pending = pendingChunkRef.current;
+    pendingChunkRef.current = null;
+    if (pending && selected && retrieved.some(r => r.id === pending)) {
+      setShowAll(!cited.some(r => r.id === pending));
+      setSelectedChunkId(pending);
+      return;
     }
+    setShowAll(false);
+    setSelectedChunkId(cited[0]?.id ?? "");
   }, [selectedId]);
 
   const selectedChunk = results.find(r => r.id === selectedChunkId) || results[0] || null;
@@ -160,26 +171,26 @@ export default function SourceTracePage() {
   return (
     <main style={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflow: "auto", background: C.bg }}>
       <style>{`
-        .pr-grid { display:flex; flex:1; overflow:hidden; }
+        .pr-grid { display:flex; flex:1; min-height:0; overflow:hidden; }
         .pr-sidebar { width:380px; flex-shrink:0; border-right:1px solid ${C.border}; overflow-y:auto; padding:18px 16px; display:flex; flex-direction:column; gap:9px; }
-        .pr-detail { flex:1; overflow-y:auto; padding:28px 34px; }
-        @media (max-width: 880px) {
+        .pr-detail { flex:1; min-width:0; overflow-y:auto; padding:28px 34px; overflow-wrap:anywhere; }
+        @media (max-width: 1100px) {
           .pr-grid { flex-direction:column; overflow:visible; }
           .pr-sidebar { width:100%; border-right:none; border-bottom:1px solid ${C.border}; max-height:420px; }
           .pr-detail { padding:22px 20px; }
         }
       `}</style>
 
-      <div style={{ padding: "22px 38px", background: C.surface, borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
+      <div style={{ padding: "22px clamp(16px, 4vw, 38px)", background: C.surface, borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
         <span style={{ ...S.tagIndigo, marginBottom: 8 }}>Source Trace</span>
         <h1 style={{ ...S.heading, fontSize: 26, marginTop: 8, marginBottom: 8 }}>Retrieval Transparency</h1>
         <p style={{ fontSize: 13.5, color: C.textSec, marginBottom: phase === "ready" ? 18 : 0, maxWidth: 640 }}>
-          Every retrieved chunk behind a generated answer, with its exact relevance score and originating document.
+          The chunks each answer actually cites, with their relevance score and originating document.
         </p>
 
         {phase === "ready" && generations.length > 0 && (
           <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", maxWidth: 720 }}>
-            <div style={{ flex: 1, minWidth: 240 }}>
+            <div style={{ flex: 1, minWidth: "min(240px, 100%)" }}>
               <label htmlFor="source-trace-generation" style={{ ...S.label, display: "block", marginBottom: 6 }}>Generation</label>
               <select
                 id="source-trace-generation"
@@ -217,7 +228,7 @@ export default function SourceTracePage() {
       {phase === "loading" && <LoadingSkeleton />}
 
       {phase === "error" && (
-        <div style={{ margin: "24px 38px", padding: "16px 18px", borderRadius: 12, background: C.redBg, border: "1px solid rgba(220,38,38,0.2)", display: "flex", alignItems: "flex-start", gap: 10, maxWidth: 560 }}>
+        <div style={{ margin: "24px clamp(16px, 4vw, 38px)", padding: "16px 18px", borderRadius: 12, background: C.redBg, border: "1px solid rgba(220,38,38,0.2)", display: "flex", alignItems: "flex-start", gap: 10, maxWidth: 560 }}>
           <AlertCircle size={16} color={C.red} style={{ marginTop: 1, flexShrink: 0 }} />
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 13.5, color: C.red, fontWeight: 600, marginBottom: 4 }}>Couldn't load generation history</div>
@@ -249,7 +260,7 @@ export default function SourceTracePage() {
         </div>
       )}
 
-      {phase === "ready" && selected && results.length === 0 && (
+      {phase === "ready" && selected && retrieved.length === 0 && (
         <div style={{ textAlign: "center", padding: "60px 24px" }}>
           <GitBranch size={30} color={C.textMuted} style={{ margin: "0 auto 14px", display: "block" }} />
           <div style={{ fontSize: 15, fontWeight: 600, color: C.text, marginBottom: 5 }}>No chunks recorded for this generation</div>
@@ -257,15 +268,38 @@ export default function SourceTracePage() {
         </div>
       )}
 
+      {phase === "ready" && selected && retrieved.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, padding: "10px 20px", borderBottom: `1px solid ${C.border}`, fontSize: 12.5, color: C.textSec }}>
+          <span>
+            {cited.length === 0
+              ? "This answer did not cite any of the retrieved chunks."
+              : `This answer cites ${cited.length} of ${retrieved.length} retrieved chunks.`}
+          </span>
+          {unusedCount > 0 && (
+            <button
+              type="button"
+              aria-pressed={showAll}
+              onClick={() => {
+                setShowAll(!showAll);
+                setSelectedChunkId((showAll ? cited : retrieved)[0]?.id ?? "");
+              }}
+              style={{ ...S.btnGhost }}
+            >
+              {showAll ? "Show cited only" : `Show ${unusedCount} unused`}
+            </button>
+          )}
+        </div>
+      )}
+
       {phase === "ready" && selected && results.length > 0 && (
         <div className="pr-grid">
           <div className="pr-sidebar">
-            <div style={{ ...S.label, paddingLeft: 4, marginBottom: 2 }}>Retrieved Chunks ({results.length})</div>
+            <div style={{ ...S.label, paddingLeft: 4, marginBottom: 2 }}>{showAll ? "All retrieved chunks" : "Cited chunks"} ({results.length})</div>
             {results.map((chunk, i) => (
               <motion.div key={chunk.id} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.05 }}>
                 <EvidenceCard
                   title={chunk.source}
-                  meta={`Chunk #${chunk.chunk_index} · Rank ${i + 1} of ${results.length}`}
+                  meta={`Source [${sourceNumber(chunk.id)}] · Chunk #${chunk.chunk_index}`}
                   score={chunk.score}
                   scoreLabel="Similarity"
                   snippet={chunk.text}
@@ -284,7 +318,7 @@ export default function SourceTracePage() {
                   <div style={{ flex: 1, minWidth: 200 }}>
                     <div style={{ fontSize: 15, fontWeight: 700, color: C.text }}>{selectedChunk.source}</div>
                     <div style={{ fontSize: 12, color: C.textMuted }}>
-                      Chunk #{selectedChunk.chunk_index} · Rank {results.findIndex(r => r.id === selectedChunk.id) + 1} of {results.length}
+                      Source [{sourceNumber(selectedChunk.id)}] · Chunk #{selectedChunk.chunk_index}
                     </div>
                   </div>
                   <ConfidenceBadge value={selectedChunk.score <= 1 ? selectedChunk.score * 100 : selectedChunk.score} label="Similarity" />
@@ -323,7 +357,7 @@ export default function SourceTracePage() {
                   <div style={{ display: "flex", justifyContent: "space-between", marginTop: 9, fontSize: 12.5 }}>
                     <span style={{ color: C.textSec }}>Retrieval rank</span>
                     <span style={{ fontWeight: 600, color: C.text }}>
-                      {results.findIndex(r => r.id === selectedChunk.id) + 1} of {results.length}
+                      {sourceNumber(selectedChunk.id)} of {retrieved.length}
                     </span>
                   </div>
                   {selected && formatTimestamp(selected.createdAt) && (
