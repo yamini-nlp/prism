@@ -319,7 +319,7 @@ export default function DashboardPage() {
                     <Bar dataKey="p95" fill="#d4622a" radius={[6, 6, 0, 0]} name="p95 (ms)" />
                   </BarChart>
                 </ResponsiveContainer>
-              ) : <ChartEmpty label="No requests recorded yet" />}
+              ) : <ChartEmpty label="Server latency is visible to administrators only" />}
             </ChartCard>
 
             <ChartCard
