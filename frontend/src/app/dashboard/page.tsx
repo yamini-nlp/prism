@@ -244,7 +244,7 @@ export default function DashboardPage() {
                 <div style={{ fontSize: 11, color: C.textMuted }}>
                   {s.label === "Total Documents" && "Across your session"}
                   {s.label === "Total Generations" && "Queries answered"}
-                  {s.label === "Avg. Verification Confidence" && (analytics?.verifications.average_grounding_score != null ? "From live verifications" : evalGroundedness != null ? "From offline eval report" : "Run a verification to see this")}
+                  {s.label === "Avg. Verification Confidence" && (analytics?.verifications.average_grounding_score != null ? "From live verifications" : evalGroundedness != null ? "From offline eval report" : "Ask a question to see this")}
                   {s.label === "Active Jobs" && "Currently processing"}
                 </div>
               </motion.div>
@@ -351,7 +351,7 @@ export default function DashboardPage() {
                   <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> Loading evaluation report…
                 </div>
               ) : (
-                <ChartEmpty label="Run a verification or the offline eval harness to see this" />
+                <ChartEmpty label="Ask a question in Workspace to see this" />
               )}
             </ChartCard>
 
