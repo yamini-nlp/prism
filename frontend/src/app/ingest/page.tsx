@@ -404,7 +404,7 @@ export default function IngestPage() {
   const stageIndex = (stage: Stage) => STAGES.indexOf(stage);
 
   return (
-    <main style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
+    <main className="pr-page" style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
       <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
 
         <span style={{ ...S.tagIndigo, marginBottom: 12 }}>Ingest</span>
@@ -413,7 +413,7 @@ export default function IngestPage() {
           Drag in files, paste a URL, or add raw text. Everything runs in the background so you can queue up more while it processes.
         </p>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 26 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 26 }}>
           {(["file", "url", "text"] as Kind[]).map((m) => (
             <button
               key={m}
