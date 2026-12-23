@@ -158,12 +158,22 @@ def chunk_text(text: str, chunk_size: int = 400, overlap: int = 50) -> list[str]
     return result
 
 
+def _display_source_type(doc: Document) -> str:
+    if doc.source_type == "text":
+        name = (doc.source or "").lower()
+        if name.endswith(".pdf"):
+            return "pdf"
+        if name.endswith((".docx", ".doc")):
+            return "docx"
+    return doc.source_type
+
+
 def _serialize_document(doc: Document) -> dict:
     return {
         "id": str(doc.id),
         "title": doc.title,
         "source": doc.source,
-        "source_type": doc.source_type,
+        "source_type": _display_source_type(doc),
         "chunk_count": doc.chunk_count,
         "chunk_start_index": doc.chunk_start_index,
         "ingested_at": doc.ingested_at.isoformat(),
