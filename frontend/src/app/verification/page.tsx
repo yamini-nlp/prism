@@ -159,7 +159,7 @@ export default function VerificationPage() {
         <span style={{ ...S.tagIndigo, marginBottom: 12 }}>Verification</span>
         <h1 style={{ ...S.heading, fontSize: 34, marginTop: 10, marginBottom: 8 }}>Answer Verification</h1>
         <p style={{ color: C.textSec, fontSize: 14.5, marginBottom: 24, maxWidth: 640 }}>
-          Claim-by-claim grounding for a generated answer, with source overlap scores and the exact source span backing each supported claim.
+          Claim-by-claim grounding for a generated answer, with support scores and the closest matching source text where one is found.
         </p>
 
         {phase === "error" && (
