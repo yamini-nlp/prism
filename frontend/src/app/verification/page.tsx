@@ -93,10 +93,10 @@ function toRecord(g: PersistedGeneration): GenerationRecord {
 
 function LoadingSkeleton() {
   return (
-    <main style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
+    <main className="pr-page" style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
       <style>{`@keyframes pr-pulse { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
       <div style={{ height: 14, width: 140, borderRadius: 6, background: C.border, animation: "pr-pulse 1.4s ease-in-out infinite", marginBottom: 14 }} />
-      <div style={{ height: 30, width: 320, borderRadius: 8, background: C.border, animation: "pr-pulse 1.4s ease-in-out infinite", marginBottom: 24 }} />
+      <div style={{ height: 30, width: "100%", maxWidth: 320, borderRadius: 8, background: C.border, animation: "pr-pulse 1.4s ease-in-out infinite", marginBottom: 24 }} />
       <div style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 720 }}>
         {[0, 1, 2, 3].map(i => (
           <div key={i} style={{ height: 64, borderRadius: 12, background: C.border, animation: `pr-pulse 1.4s ease-in-out ${i * 0.12}s infinite` }} />
@@ -154,7 +154,7 @@ export default function VerificationPage() {
   if (phase === "loading") return <LoadingSkeleton />;
 
   return (
-    <main style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
+    <main className="pr-page" style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
       <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
         <span style={{ ...S.tagIndigo, marginBottom: 12 }}>Verification</span>
         <h1 style={{ ...S.heading, fontSize: 34, marginTop: 10, marginBottom: 8 }}>Answer Verification</h1>
@@ -248,6 +248,9 @@ export default function VerificationPage() {
                   <style>{`
                     @media (max-width: 720px) {
                       .ver-summary { grid-template-columns: 1fr 1fr !important; }
+                    }
+                    @media (max-width: 420px) {
+                      .ver-summary { grid-template-columns: 1fr !important; }
                     }
                   `}</style>
                   {[
