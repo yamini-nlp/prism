@@ -133,6 +133,8 @@ function BenchmarkResults({ result }: { result: RetrievalResult }) {
   );
 }
 
+const SAVED_RESULT_KEY = "prism-benchmark-result";
+
 export default function EvaluationPage() {
   const queryClient = useQueryClient();
   const [result, setResult] = useState<RetrievalResult | null>(() => queryClient.getQueryData<RetrievalResult>(resultKey) ?? null);
@@ -150,6 +152,15 @@ export default function EvaluationPage() {
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(SAVED_RESULT_KEY);
+      if (saved) setResult((current) => current ?? (JSON.parse(saved) as RetrievalResult));
+    } catch {
+      return;
+    }
+  }, []);
+
   async function handleRun() {
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -161,6 +172,11 @@ export default function EvaluationPage() {
       queryClient.setQueryDefaults(resultKey, { gcTime: Infinity });
       queryClient.setQueryData(resultKey, next);
       setResult(next);
+      try {
+        window.sessionStorage.setItem(SAVED_RESULT_KEY, JSON.stringify(next));
+      } catch {
+        console.warn("The benchmark result could not be saved for refresh.");
+      }
       if (loadNotificationPrefs(getCurrentUser()?.id).evaluationComplete) {
         toast.success("Benchmark complete", "Retrieval results are up to date.");
       }
@@ -178,7 +194,7 @@ export default function EvaluationPage() {
   const progressPct = progress && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0;
 
   return (
-    <main style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
+    <main className="pr-page" style={{ flex: 1, padding: "38px 46px", overflowY: "auto", background: C.bg }}>
       <style>{`
         .pr-eval-stats { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; }
         @media (max-width: 900px) { .pr-eval-stats { grid-template-columns:repeat(2,1fr); } }
@@ -229,8 +245,8 @@ export default function EvaluationPage() {
               {q?.last_answer_at ? ` Last answer ${new Date(q.last_answer_at).toLocaleString()}.` : ""}
             </p>
           </div>
-          <button onClick={() => quality.refetch()} disabled={quality.isFetching} style={S.btnSecondary}>
-            <RefreshCw size={13} style={{ animation: quality.isFetching ? "spin 0.7s linear infinite" : "none" }} />
+          <button onClick={() => window.location.reload()} disabled={running} style={S.btnSecondary}>
+            <RefreshCw size={13} />
             Refresh
           </button>
         </div>
