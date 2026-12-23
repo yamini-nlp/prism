@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { REFRESH_COOKIE_NAME, refreshCookieOptions } from "@/lib/cookies";
+import { isSameOrigin } from "@/lib/origin";
 
 export async function POST(request: NextRequest) {
+  if (!isSameOrigin(request)) {
+    return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  }
+
   const body = await request.json().catch(() => null);
   const refreshToken = body?.refresh_token;
 
