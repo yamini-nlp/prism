@@ -18,6 +18,8 @@ services:
         value: "90"
       - key: ALLOWED_ORIGINS
         value: https://prism-nine-tau.vercel.app,http://localhost:3000,http://127.0.0.1:3000
+      - key: METRICS_TOKEN
+        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: JWT_SECRET_KEY
