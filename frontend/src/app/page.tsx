@@ -76,7 +76,7 @@ const FEATURES = [
 
 const PIPELINE = [
   { n: "01", t: "Ingest", d: "Upload a PDF, DOCX, or TXT file, fetch a URL, or paste raw text. Content is verified against its file signature, chunked, and embedded with all-MiniLM-L6-v2.", icon: Upload, c: GOLD },
-  { n: "02", t: "Retrieve", d: "A query runs against dense vector search and BM25 keyword search in parallel, and merged with reciprocal rank fusion. A cross-encoder can rerank the results when enabled.", icon: Search, c: ROSE },
+  { n: "02", t: "Retrieve", d: "A query runs through dense vector search and then BM25 keyword search, and the two rankings are merged with reciprocal rank fusion. A cross-encoder can rerank the results when enabled.", icon: Search, c: ROSE },
   { n: "03", t: "Generate", d: "GPT-OSS 120B on Groq is instructed to answer only from the retrieved chunks and to cite them inline.", icon: Sparkles, c: TEAL },
   { n: "04", t: "Verify", d: "The answer is split into individual claims and checked against the retrieved context, then labeled supported, uncertain, or unsupported with a confidence score.", icon: ShieldCheck, c: BLUE },
 ];
@@ -135,7 +135,7 @@ const SECURITY_POINTS = [
 const FAQ = [
   { q: "What file formats does Prism support?", a: "PDF, DOCX, and TXT uploads, URLs, and pasted raw text, all through the same ingestion pipeline." },
   { q: "How does Prism prevent hallucinated answers?", a: "It reduces the risk but cannot remove it. Claims in each answer are checked against the retrieved evidence and labeled supported, uncertain, or unsupported." },
-  { q: "What retrieval method does Prism use?", a: "Dense vector search and BM25 keyword search run in parallel, are merged with reciprocal rank fusion, and the top-k chunks are passed to generation. A cross-encoder reranker can be enabled." },
+  { q: "What retrieval method does Prism use?", a: "Dense vector search runs first, then BM25 keyword search. The two rankings are merged with reciprocal rank fusion, and the top-k chunks are passed to generation. A cross-encoder reranker can be enabled." },
   { q: "What LLM generates the answers?", a: "GPT-OSS 120B by default, or GPT-OSS 20B, served via Groq and instructed to answer from retrieved chunks with inline source markers." },
   { q: "Can I see which passages an answer came from?", a: "Yes. Source Trace shows the chunks an answer cites, and can also show the unused ones." },
   { q: "Is Prism multi-user?", a: "Yes. Accounts are session-scoped with signed JWT authentication, and documents are isolated per account." },
