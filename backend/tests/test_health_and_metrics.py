@@ -1,7 +1,16 @@
+import pytest
 from sqlalchemy import delete
 
+from core.config import settings
 from core.jobs import create_job, set_job_result
 from core.models import Job
+
+METRICS_HEADERS = {"Authorization": "Bearer metrics-test-token-0123456789"}
+
+
+@pytest.fixture
+def metrics_enabled(monkeypatch):
+    monkeypatch.setattr(settings, "metrics_token", "metrics-test-token-0123456789")
 
 
 async def test_health_check_returns_ok(client):
@@ -10,9 +19,9 @@ async def test_health_check_returns_ok(client):
     assert response.json() == {"status": "ok"}
 
 
-async def test_metrics_endpoint_returns_prometheus_text(client):
+async def test_metrics_endpoint_returns_prometheus_text(client, metrics_enabled):
     await client.get("/health")
-    response = await client.get("/metrics")
+    response = await client.get("/metrics", headers=METRICS_HEADERS)
     assert response.status_code == 200
     assert "text/plain" in response.headers["content-type"]
     body = response.text
@@ -20,9 +29,9 @@ async def test_metrics_endpoint_returns_prometheus_text(client):
     assert "prism_request_latency_ms" in body
 
 
-async def test_metrics_endpoint_reflects_recorded_requests(client):
+async def test_metrics_endpoint_reflects_recorded_requests(client, metrics_enabled):
     await client.get("/health")
-    response = await client.get("/metrics")
+    response = await client.get("/metrics", headers=METRICS_HEADERS)
     assert response.status_code == 200
     assert "prism_requests_in_total" in response.text
 
