@@ -1,6 +1,7 @@
 import asyncio
 import io
 import ipaddress
+import logging
 import socket
 from typing import Optional
 from urllib.parse import urljoin
@@ -17,11 +18,12 @@ from core.models import User
 from core.limiter import limiter
 from core.jobs import create_job, set_job_result, set_job_error, set_job_stage, is_job_cancelled
 from core.db import get_db, AsyncSessionLocal
-from core.errors import ValidationAppError
+from core.errors import AppError, ValidationAppError
 from core.config import settings
 from core import schemas
 
 router = APIRouter()
+logger = logging.getLogger("prism")
 
 MAX_REDIRECTS = 5
 
@@ -134,8 +136,13 @@ async def process_text(job_id: str, text: str, source: str, session_id: str):
                 "preview": text[:500] + ("..." if len(text) > 500 else ""),
                 "summary_text": text[:12000],
             })
-        except Exception as e:
-            await set_job_error(db, job_id, str(e))
+        except AppError as e:
+            await db.rollback()
+            await set_job_error(db, job_id, e.message)
+        except Exception:
+            logger.exception("text ingestion failed")
+            await db.rollback()
+            await set_job_error(db, job_id, "The text could not be processed. Please try again.")
 
 
 async def process_url(job_id: str, url: str, session_id: str):
@@ -175,8 +182,16 @@ async def process_url(job_id: str, url: str, session_id: str):
                 "preview": text[:500] + ("..." if len(text) > 500 else ""),
                 "summary_text": text[:12000],
             })
-        except Exception as e:
-            await set_job_error(db, job_id, str(e))
+        except httpx.HTTPStatusError as e:
+            await db.rollback()
+            await set_job_error(db, job_id, f"The page could not be fetched (HTTP {e.response.status_code}).")
+        except AppError as e:
+            await db.rollback()
+            await set_job_error(db, job_id, e.message)
+        except Exception:
+            logger.exception("url ingestion failed")
+            await db.rollback()
+            await set_job_error(db, job_id, "The URL could not be fetched or read. Check the address and try again.")
 
 
 @router.post(
