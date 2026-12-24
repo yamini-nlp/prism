@@ -55,7 +55,7 @@ const TRUST_STRIP = [
   { label: "Retrieval", value: "Dense + BM25, fused" },
   { label: "Generation", value: "GPT-OSS 120B · Groq" },
   { label: "Verification", value: "Per claim, per sentence" },
-  { label: "Stages", value: "4, source to verified answer" },
+  { label: "Stages", value: "4, source to checked answer" },
 ];
 
 const PROBLEMS = [
@@ -71,7 +71,7 @@ const FEATURES = [
   { t: "Claim-level verification", d: "Claims in each answer are checked against its retrieved evidence and labeled supported, uncertain, or unsupported.", icon: ShieldCheck, c: TEAL },
   { t: "Structured summarization", d: "TLDR, key concepts, methodology, results, and limitations returned as one brief instead of a wall of text.", icon: Layers, c: BLUE },
   { t: "Retrieval transparency", d: "Inspect the chunks each answer cites, their source documents and relevance scores.", icon: FileSearch, c: TEAL },
-  { t: "Evaluation harness", d: "Measure retrieval recall and MRR on bundled questions, and see claim support for your own answers.", icon: BarChart3, c: ROSE },
+  { t: "Evaluation", d: "Benchmark retrieval recall and MRR on bundled questions, and see claim support for your own answers.", icon: BarChart3, c: ROSE },
 ];
 
 const PIPELINE = [
@@ -84,30 +84,31 @@ const PIPELINE = [
 const PRODUCT_PAGES = [
   { label: "Dashboard", icon: LayoutDashboard, d: "Live metrics across documents, generations, and verifications." },
   { label: "Ingest", icon: Upload, d: "Add sources by upload, URL, or pasted text, with staged job tracking." },
-  { label: "Library", icon: BookOpen, d: "Every ingested document, searchable by title and filtered by type." },
+  { label: "Library", icon: BookOpen, d: "Search, filter, sort, and delete your ingested documents." },
+  { label: "Paper Summary", icon: Layers, d: "A structured brief of one paper or pasted passage." },
   { label: "Workspace", icon: MessageSquare, d: "Query your research in plain language, grounded in your documents." },
   { label: "Source Trace", icon: GitBranch, d: "See the cited chunks and relevance scores behind any answer." },
   { label: "Verification", icon: ShieldCheck, d: "Review each claim, labeled supported, uncertain, or unsupported." },
   { label: "Evaluation", icon: BarChart3, d: "Benchmark retrieval and review claim support for your answers." },
-  { label: "Settings", icon: Settings, d: "Manage your account, profile, and password from one place." },
+  { label: "Settings", icon: Settings, d: "Model, passage count, password, notifications, and data reset." },
 ];
 
 const USE_CASES = [
-  { t: "Researchers", d: "Move through papers and reports faster, with every summary traceable back to the exact passage it came from.", c: GOLD },
+  { t: "Researchers", d: "Move through papers and reports faster, with structured summaries and cited answers about their documents.", c: GOLD },
   { t: "Students", d: "Ask direct questions about assigned readings and get answers that cite the source instead of a paraphrase to double-check.", c: ROSE },
   { t: "Knowledge workers", d: "Turn a folder of internal documents into a queryable workspace, with verification standing in for a manual re-read.", c: TEAL },
   { t: "Analysts & consultants", d: "Cross-reference client reports and source filings without losing track of which document a figure came from.", c: BLUE },
 ];
 
 const BENEFITS = [
-  { t: "Trust every answer", d: "Citations, confidence scores and claim checks help you decide what to trust.", c: GOLD },
+  { t: "Check every answer", d: "Citations, confidence scores and claim checks help you decide what to trust.", c: GOLD },
   { t: "Read less, know more", d: "Structured summaries surface methodology, results, and limitations without a full read-through.", c: ROSE },
   { t: "Full transparency", d: "Source Trace shows the chunks an answer cites and their relevance scores.", c: TEAL },
   { t: "Fast, grounded answers", d: "Hybrid retrieval finds evidence in your documents before an answer is written.", c: BLUE },
 ];
 
 const COMPARISON = [
-  { cap: "Answer grounding", generic: "Opaque, trust the model", prism: "Every claim checked against retrieved evidence" },
+  { cap: "Answer grounding", generic: "Opaque, trust the model", prism: "Claims checked against retrieved evidence" },
   { cap: "Source visibility", generic: "Rarely shown", prism: "Chunk-level relevance scores shown" },
   { cap: "Retrieval method", generic: "Keyword or single-vector search", prism: "Dense + BM25 fused, with optional reranking" },
   { cap: "Summarization", generic: "One generic paragraph", prism: "Structured: TLDR, concepts, methods, results, limitations" },
@@ -126,14 +127,14 @@ const STACK = [
 ];
 
 const SECURITY_POINTS = [
-  "Session-scoped, signed JWT authentication on every request",
+  "Signed JWT authentication on every data request",
   "Inference provider keys never reach the browser",
   "Documents and chunks are isolated per account, never pooled",
   "Retrieved passages are sent to Groq to write and check answers",
 ];
 
 const FAQ = [
-  { q: "What file formats does Prism support?", a: "PDF, DOCX, and TXT uploads, URLs, and pasted raw text, all through the same ingestion pipeline." },
+  { q: "What file formats does Prism support?", a: "PDF, DOCX, and TXT uploads, URLs, and pasted raw text, all through the same ingestion pipeline. Scanned, image-only PDFs are not supported." },
   { q: "How does Prism prevent hallucinated answers?", a: "It reduces the risk but cannot remove it. Claims in each answer are checked against the retrieved evidence and labeled supported, uncertain, or unsupported." },
   { q: "What retrieval method does Prism use?", a: "Dense vector search runs first, then BM25 keyword search. The two rankings are merged with reciprocal rank fusion, and the top-k chunks are passed to generation. A cross-encoder reranker can be enabled." },
   { q: "What LLM generates the answers?", a: "GPT-OSS 120B by default, or GPT-OSS 20B, served via Groq and instructed to answer from retrieved chunks with inline source markers." },
@@ -465,7 +466,7 @@ export default function LandingPage() {
             <Reveal><div className="pz-eyebrow"><span className="pz-eyebrow-rule" />Research intelligence platform</div></Reveal>
             <Reveal delay={0.05}><h1 className="pz-brand">PRISM</h1></Reveal>
             <Reveal delay={0.1}>
-              <p className="pz-h1">Every document, <span className="spec">refracted into a verified answer.</span></p>
+              <p className="pz-h1">Every document, <span className="spec">refracted into an answer you can check.</span></p>
             </Reveal>
             <Reveal delay={0.16}>
               <p className="pz-lead">Prism turns papers, reports, and long documents into a queryable workspace — hybrid retrieval, grounded generation, and claim-level verification, in one pipeline.</p>
@@ -475,7 +476,7 @@ export default function LandingPage() {
                 <Link href="/register" className="pz-btn pz-btn-spectrum">Try Prism free <ArrowRight size={14} /></Link>
                 <a href="#pipeline" className="pz-btn pz-btn-ghost">See how it works</a>
               </div>
-              <div className="pz-hero-note">No credit card required · Free Groq API tier available</div>
+              <div className="pz-hero-note">Open source · GPT-OSS on Groq</div>
             </Reveal>
           </div>
           <Reveal delay={0.2} className="pz-hero-visual">
@@ -521,7 +522,7 @@ export default function LandingPage() {
             <div className="pz-section-head center" style={{ marginBottom: 0 }}>
               <div className="pz-label" style={{ justifyContent: "center" }}><span className="pz-label-rule" />The solution<ToneDots tone="dark" /></div>
               <h2 className="pz-h2 small">An auditable pipeline, not a black box</h2>
-              <p className="pz-section-sub">Prism exposes the entire retrieval-to-generation pipeline — fused hybrid search, reranked chunks, inline citations, and per-claim verification — so every answer can be traced back to the exact passage it came from.</p>
+              <p className="pz-section-sub">Prism exposes the entire retrieval-to-generation pipeline — fused hybrid search, optional reranking, inline citations, and per-claim verification — so each cited answer can be traced back to the passages it cites.</p>
             </div>
           </Reveal>
         </div>
@@ -547,10 +548,10 @@ export default function LandingPage() {
 
       <section className="pz-section">
         <div className="pz-section-inner">
-          <Reveal><div className="pz-section-head center"><div className="pz-label" style={{ justifyContent: "center" }}><span className="pz-label-rule" />Inside Prism<ToneDots tone="dark" /></div><h2 className="pz-h2 small">One workspace, every stage of the pipeline</h2><p className="pz-section-sub">Eight pages, all connected — ingest a document and follow it through retrieval, generation, and verification.</p></div></Reveal>
+          <Reveal><div className="pz-section-head center"><div className="pz-label" style={{ justifyContent: "center" }}><span className="pz-label-rule" />Inside Prism<ToneDots tone="dark" /></div><h2 className="pz-h2 small">One workspace, every stage of the pipeline</h2><p className="pz-section-sub">Nine pages, all connected — ingest a document and follow it through retrieval, generation, and verification.</p></div></Reveal>
           <Reveal>
             <div className="pz-showcase">
-              <div className="pz-showcase-tabs">{PRODUCT_PAGES.slice(0, 5).map((p, i) => <div key={p.label} className={`pz-showcase-tab ${i === 3 ? "active" : ""}`}><p.icon size={13} /> {p.label}</div>)}</div>
+              <div className="pz-showcase-tabs">{PRODUCT_PAGES.slice(0, 5).map((p, i) => <div key={p.label} className={`pz-showcase-tab ${i === 4 ? "active" : ""}`}><p.icon size={13} /> {p.label}</div>)}</div>
               <div className="pz-showcase-body">
                 {PRODUCT_PAGES.map((p) => (
                   <div key={p.label} className="pz-showcase-item">
@@ -567,7 +568,7 @@ export default function LandingPage() {
 
       <section id="pipeline" className="pz-section paper">
         <div className="pz-section-inner">
-          <Reveal><div className="pz-section-head center"><div className="pz-label" style={{ justifyContent: "center" }}><span className="pz-label-rule" />How it works<ToneDots tone="light" /></div><h2 className="pz-h2 small">From document to verified answer, four stages</h2></div></Reveal>
+          <Reveal><div className="pz-section-head center"><div className="pz-label" style={{ justifyContent: "center" }}><span className="pz-label-rule" />How it works<ToneDots tone="light" /></div><h2 className="pz-h2 small">From document to checked answer, four stages</h2></div></Reveal>
           <div className="pz-pipe">
             <div className="pz-pipe-line" />
             <div className="pz-pipe-track">
@@ -666,7 +667,7 @@ export default function LandingPage() {
               </ul>
             </Reveal>
             <Reveal delay={0.08} className="pz-security-note">
-              Every request is authenticated with a signed, session-scoped JWT. Inference provider keys live only on the backend and are never exposed to the browser. Documents and their embeddings are isolated per account.
+              Data requests are authenticated with a signed JWT. Inference provider keys live only on the backend and are never exposed to the browser. Documents and their embeddings are isolated per account.
             </Reveal>
           </div>
         </div>
@@ -697,7 +698,7 @@ export default function LandingPage() {
         <div className="pz-final-inner">
           <Reveal>
             <div className="pz-label" style={{ justifyContent: "center" }}><span className="pz-label-rule" />Get started<ToneDots tone="dark" /></div>
-            <h2 className="pz-h2" style={{ fontSize: "clamp(28px,4vw,46px)" }}>Stop guessing whether your AI answers are true.</h2>
+            <h2 className="pz-h2" style={{ fontSize: "clamp(28px,4vw,46px)" }}>Stop guessing what your AI answers are based on.</h2>
             <p className="pz-lead" style={{ margin: "18px auto 0" }}>Ingest your first document and watch the full retrieval, generation, and verification pipeline run end to end.</p>
             <div className="pz-cta-row" style={{ justifyContent: "center" }}>
               <Link href="/register" className="pz-btn pz-btn-spectrum">Try Prism free <ArrowRight size={14} /></Link>
