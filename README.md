@@ -9,7 +9,7 @@ A retrieval-augmented question answering application for your own research docum
 [![CI](https://github.com/yamini-nlp/prism/actions/workflows/ci.yml/badge.svg)](https://github.com/yamini-nlp/prism/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.11-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.111-teal)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.136-teal)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791)
 
 </div>
@@ -86,10 +86,10 @@ Claim verification has two steps:
 
 ## 🔧 Engineering notes
 
-- **Accounts and isolation.** Passwords are hashed with bcrypt. Access tokens last 30 minutes and are held in memory. Refresh tokens last 30 days, rotate on use, are stored as hashes on the server and kept in an httpOnly cookie. Documents, jobs and answers are filtered by user.
+- **Accounts and isolation.** Passwords are hashed with bcrypt. Access tokens last 30 minutes and are held in memory. Refresh tokens last 30 days, rotate on use, are stored as hashes on the server and kept in an httpOnly cookie. Documents, jobs and answers are filtered by user. An address listed in `EVAL_ADMIN_EMAILS` cannot be newly registered.
 - **URL ingestion.** Hosts that resolve to private or local addresses are rejected, the connection is made to the checked address, and each redirect is checked again.
 - **Uploads.** File contents are checked against the extension, with a 20 MB default limit.
-- **Request handling.** Per-route rate limits, body-size limits, timeouts for non-streaming routes, security headers, request IDs and structured logs.
+- **Request handling.** Per-route rate limits, request size limits, timeouts for non-streaming routes, security headers, request IDs and structured logs.
 - **Database.** Ten tables. Alembic migrations run at startup under an advisory lock.
 - **Degraded services.** A Redis failure is logged and the request continues without cache. A failed or slow verification call keeps the lexical result.
 - **Observability.** Optional OpenTelemetry tracing and a token-protected `/metrics` endpoint.
@@ -119,15 +119,15 @@ python -m eval.evaluate
 
 This needs a migrated database, Redis and a Groq API key, and writes `backend/eval/report.md`.
 
-**Automated tests** (counts as of 23 December 2026):
+**Automated tests** (counts as of 24 December 2026):
 
 | Suite | Tests |
 |---|---|
-| Backend (`pytest`) | 281 collected |
+| Backend (`pytest`) | 294 |
 | Frontend unit and component (`vitest`) | 108 |
 | End to end (`playwright`, mocked API) | 12 |
 
-CI also runs `ruff`, `mypy`, ESLint, a TypeScript check and a production build, and requires at least 86% backend coverage on `core` and `routes`.
+CI also runs `ruff`, `mypy`, ESLint, a TypeScript check and a production build, and requires at least 86% backend coverage on `core` and `routes`, and 95% across the auth, ingest and summary routes.
 
 ## 🧰 Tech stack
 
@@ -163,7 +163,7 @@ CI also runs `ruff`, `mypy`, ESLint, a TypeScript check and a production build, 
 
 ## 🚀 Getting started
 
-**Prerequisites:** a [Groq API key](https://console.groq.com), and either Docker with Compose, or Python 3.11, Node.js 20.9 or newer, PostgreSQL with pgvector and Redis. The embedding and reranker models are downloaded during the Docker build, or on first run otherwise.
+**Prerequisites:** a [Groq API key](https://console.groq.com), and either Docker with Compose, or Python 3.11 (the version CI uses), Node.js 20.9 or newer, PostgreSQL with pgvector and Redis. The embedding and reranker models are downloaded during the Docker build, or on first run otherwise.
 
 ```bash
 git clone https://github.com/yamini-nlp/prism.git
@@ -243,6 +243,7 @@ Routes are under `/api/v1` unless shown otherwise. The OpenAPI schema is served 
 - The embedding and reranker models were trained mainly on English text.
 - Document text retrieved for a question, or submitted for summary, is sent to Groq.
 - Rate limits and metrics are kept in process memory.
+- The refresh token is returned to the browser before it is stored in the httpOnly cookie, so a script running in the page could read it.
 - No password reset, email verification or document sharing between accounts.
 - `render.yaml` targets a free instance, so the first request after idle time can be slow.
 
