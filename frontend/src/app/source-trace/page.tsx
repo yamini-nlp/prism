@@ -301,7 +301,7 @@ export default function SourceTracePage() {
                   title={chunk.source}
                   meta={`Source [${sourceNumber(chunk.id)}] · Chunk #${chunk.chunk_index}`}
                   score={chunk.score}
-                  scoreLabel="Similarity"
+                  scoreLabel="Relevance"
                   snippet={chunk.text}
                   active={chunk.id === selectedChunkId}
                   onSelect={() => setSelectedChunkId(chunk.id)}
@@ -321,7 +321,7 @@ export default function SourceTracePage() {
                       Source [{sourceNumber(selectedChunk.id)}] · Chunk #{selectedChunk.chunk_index}
                     </div>
                   </div>
-                  <ConfidenceBadge value={selectedChunk.score <= 1 ? selectedChunk.score * 100 : selectedChunk.score} label="Similarity" />
+                  <ConfidenceBadge value={selectedChunk.score <= 1 ? selectedChunk.score * 100 : selectedChunk.score} label="Relevance" />
                   <button
                     onClick={() => jumpToDocument(selectedChunk.source)}
                     style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "#4547c4", background: "rgba(91,94,244,0.09)", border: "none", borderRadius: 9, padding: "8px 14px", cursor: "pointer", fontFamily: "inherit" }}
@@ -340,7 +340,7 @@ export default function SourceTracePage() {
                 <div style={{ ...S.card, padding: 24 }}>
                   <div style={{ ...S.label, marginBottom: 14 }}>Retrieval Detail</div>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 9, fontSize: 12.5 }}>
-                    <span style={{ color: C.textSec }}>Similarity score</span>
+                    <span style={{ color: C.textSec }}>Relevance score</span>
                     <span style={{ fontWeight: 700, color: C.text }}>{Math.round((selectedChunk.score <= 1 ? selectedChunk.score * 100 : selectedChunk.score))}%</span>
                   </div>
                   <div style={S.cbarWrap}>
