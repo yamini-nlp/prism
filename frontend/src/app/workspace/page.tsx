@@ -261,7 +261,7 @@ function AiMessage({ msg, onRegenerate, canRegenerate }: { msg: Message; onRegen
             {grounding.every(g => g.label === "supported") ? (
               <>
                 <CheckCircle size={13} color={C.green} />
-                <span style={{ fontSize: 11, color: C.green, fontWeight: 600 }}>Fully grounded · every claim supported by your sources</span>
+                <span style={{ fontSize: 11, color: C.green, fontWeight: 600 }}>Every claim labeled supported by the retrieved passages</span>
               </>
             ) : (
               <>
@@ -703,7 +703,7 @@ export default function WorkspacePage() {
             </motion.button>
           </div>
           <div style={{ marginTop: 7, fontSize: 11, color: "#9a9590" }}>
-            Grounded in ingested documents · Enter to send · Shift+Enter for new line
+            Answers use retrieved passages · Enter to send · Shift+Enter for new line
           </div>
         </div>
       </main>
