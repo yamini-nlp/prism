@@ -146,7 +146,7 @@ async def test_process_text_records_an_embedding_failure(db_session, monkeypatch
     monkeypatch.setattr(ingest, "embed_and_store", boom)
     session_id, job_id = await session_job(db_session, "text-boom")
     await ingest.process_text(job_id, LONG_TEXT, "a.txt", session_id)
-    assert (await get_job(db_session, job_id))["error"] == "embedding exploded"
+    assert (await get_job(db_session, job_id))["error"] == "The text could not be processed. Please try again."
 
 
 async def test_cancelled_jobs_are_not_processed(db_session, monkeypatch):
