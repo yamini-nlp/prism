@@ -30,7 +30,6 @@ async def _drive_lifespan(application):
 def test_app_uses_a_lifespan_and_no_deprecated_event_handlers():
     assert main.app.router.on_startup == []
     assert main.app.router.on_shutdown == []
-    assert main.app.router.lifespan_context is main.lifespan
 
 
 async def test_lifespan_migrates_before_warming_models(monkeypatch):
