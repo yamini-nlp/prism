@@ -163,6 +163,17 @@ class CoreMiddleware:
             except ValueError:
                 pass
 
+        received_bytes = 0
+
+        async def limited_receive():
+            nonlocal received_bytes
+            message = await receive()
+            if message["type"] == "http.request":
+                received_bytes += len(message.get("body", b""))
+                if received_bytes > self.max_body_bytes:
+                    raise AppError("Request body exceeds the maximum allowed size.", code="payload_too_large", status_code=413)
+            return message
+
         start = time.perf_counter()
         status_holder = {"status_code": 500, "started": False, "finished_at": None}
         response_started = asyncio.Event()
@@ -189,9 +200,9 @@ class CoreMiddleware:
         app_task = None
         try:
             if is_streaming_route:
-                await self.app(scope, receive, send_wrapper)
+                await self.app(scope, limited_receive, send_wrapper)
             else:
-                app_task = asyncio.create_task(self.app(scope, receive, send_wrapper))
+                app_task = asyncio.create_task(self.app(scope, limited_receive, send_wrapper))
                 started_task = asyncio.create_task(response_started.wait())
                 try:
                     done, _ = await asyncio.wait(
