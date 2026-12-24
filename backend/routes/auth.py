@@ -4,10 +4,12 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.auth import get_current_user, get_session_id
+from core.config import settings
 from core.db import get_db, ensure_session
 from core.limiter import limiter, AUTH_RATE_LIMIT, REFRESH_RATE_LIMIT
 from core.models import User, RefreshToken
@@ -23,6 +25,8 @@ from core.security import (
 router = APIRouter()
 
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+MAX_EMAIL_CHARS = 320
+MAX_PASSWORD_BYTES = 72
 
 
 class RegisterRequest(BaseModel):
@@ -90,18 +94,28 @@ async def _issue_tokens(db: AsyncSession, user: User) -> dict:
 @limiter.limit(AUTH_RATE_LIMIT)
 async def register(request: Request, body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     email = body.email.strip().lower()
-    if not EMAIL_RE.match(email):
+    if len(email) > MAX_EMAIL_CHARS or not EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail="Enter a valid email address.")
     if len(body.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+
+    if len(body.password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=400, detail="Password is too long. Use at most 72 bytes.")
 
     existing = await db.execute(select(User).where(User.email == email))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
 
+    if email in settings.eval_admin_email_set:
+        raise HTTPException(status_code=403, detail="This email address cannot be registered.")
+
     user = User(email=email, hashed_password=hash_password(body.password))
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
     await ensure_session(db, get_session_id(user))
 
     tokens = await _issue_tokens(db, user)
@@ -149,7 +163,15 @@ async def refresh(request: Request, body: RefreshRequest, db: AsyncSession = Dep
     if user is None:
         raise HTTPException(status_code=401, detail="User not found.")
 
-    stored.revoked_at = datetime.now(timezone.utc)
+    claimed = await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.id == stored.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+        .returning(RefreshToken.id)
+    )
+    if claimed.first() is None:
+        await db.rollback()
+        raise HTTPException(status_code=401, detail="Refresh token has been revoked.")
     await db.commit()
 
     tokens = await _issue_tokens(db, user)
@@ -187,6 +209,9 @@ async def update_password(
 
     if len(body.new_password) < 8:
         raise HTTPException(status_code=400, detail="New password must be at least 8 characters.")
+
+    if len(body.new_password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=400, detail="New password is too long. Use at most 72 bytes.")
 
     if verify_password(body.new_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="New password must be different from your current password.")
