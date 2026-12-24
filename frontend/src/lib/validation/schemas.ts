@@ -80,8 +80,8 @@ export const ingestTextSchema = z.object({
 export type IngestTextFormValues = z.infer<typeof ingestTextSchema>;
 
 export const libraryFilterSchema = z.object({
-  search: z.string().trim().max(200, "Search is too long.").optional().default(""),
-  library: z.string().trim().optional().default("All"),
+  search: z.string().trim().max(200, "Search is too long."),
+  library: z.string().trim(),
 });
 
 export type LibraryFilterFormValues = z.infer<typeof libraryFilterSchema>;
