@@ -5,6 +5,8 @@ import uuid
 from fastapi import APIRouter, UploadFile, File, Request, Depends, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 import tempfile
+import logging
+import zipfile
 from pypdf import PdfReader
 from docx import Document as DocxDocument
 from core.embedder import chunk_text, embed_and_store
@@ -13,11 +15,14 @@ from core.models import User
 from core.limiter import limiter, UPLOAD_RATE_LIMIT
 from core.jobs import create_job, set_job_result, set_job_error, set_job_stage, is_job_cancelled
 from core.db import get_db, AsyncSessionLocal
-from core.errors import ValidationAppError
+from core.errors import AppError, ValidationAppError
 from core.config import settings
 from core import schemas
 
 router = APIRouter()
+logger = logging.getLogger("prism")
+
+MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".txt"}
 ALLOWED_MIME_TYPES = {
@@ -111,6 +116,9 @@ def extract_pdf(path: str) -> str:
     return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
 
 def extract_docx(path: str) -> str:
+    with zipfile.ZipFile(path) as archive:
+        if sum(item.file_size for item in archive.infolist()) > MAX_DOCX_UNCOMPRESSED_BYTES:
+            raise ValidationAppError("The document is too large once unpacked.")
     doc = DocxDocument(path)
     parts = [p.text for p in doc.paragraphs if p.text.strip()]
     for table in doc.tables:
@@ -179,8 +187,13 @@ async def process_upload(job_id: str, content: bytes, filename: str, ext: str, s
                 "preview": text[:500] + ("..." if len(text) > 500 else ""),
                 "summary_text": text[:12000],
             })
-        except Exception as e:
-            await set_job_error(db, job_id, str(e))
+        except AppError as e:
+            await db.rollback()
+            await set_job_error(db, job_id, e.message)
+        except Exception:
+            logger.exception("upload ingestion failed")
+            await db.rollback()
+            await set_job_error(db, job_id, "The file could not be processed. Check that it is not damaged or password protected, then try again.")
 
 @router.post(
     "/",
