@@ -2,7 +2,7 @@
 
 # Prism
 
-A retrieval-augmented question answering application for your own research documents, with cited answers and claim-by-claim checks against the retrieved text.
+A question answering application for your own research documents, with cited answers and claim-by-claim checks against the retrieved text.
 
 [Live demo](https://prism-nine-tau.vercel.app) · [Source](https://github.com/yamini-nlp/prism) · [Architecture](#architecture) · [Evaluation](#evaluation) · [Limitations](#limitations)
 
@@ -10,13 +10,29 @@ A retrieval-augmented question answering application for your own research docum
 ![Python](https://img.shields.io/badge/Python-3.11-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.136-teal)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791)
+![License](https://img.shields.io/badge/License-MIT-green)
 
 </div>
 
+---
+
+## 🖼️ Screenshots
+
+Captured using the bundled sample documents.
+
+| Workspace | Source Trace |
+|---|---|
+| ![Cited answer with claim checks](docs/screenshots/workspace.png) | ![Cited passages and scores](docs/screenshots/source-trace.png) |
+
+| Verification | Evaluation |
+|---|---|
+| ![Claim labels for an answer](docs/screenshots/verification.png) | ![Retrieval benchmark results](docs/screenshots/evaluation.png) |
+
+---
+
 ## 🎯 Motivation
 
-A fluent answer is not necessarily a supported one. Prism is meant for students and researchers who want to question a set of documents and then see which passages an answer relied on, and which of its statements those passages do or do not support.
+A fluent answer is not necessarily a supported one. Prism is meant for students and researchers who want to question a set of documents, see which passages an answer relied on, and see which of its statements those passages do or do not support.
 
 <a id="features"></a>
 ## ✨ Features
@@ -26,26 +42,26 @@ A fluent answer is not necessarily a supported one. Prism is meant for students 
 - Search, filter, sort and delete documents.
 
 **Asking and checking**
-- Streamed answers with numbered citations, using GPT-OSS 120B (default) or 20B through Groq.
-- Each claim is labelled supported, uncertain or unsupported, and contradictions found in the sources are marked.
-- A 0 to 100 confidence score derived from claim support and retrieval scores. The formula is in [CONFIDENCE.md](CONFIDENCE.md).
-- Saved answers with their citations and claim results, for review later.
-- Structured summaries (TL;DR, key concepts, methodology, results, limitations).
+- Streamed answers with numbered citations, using GPT-OSS 120B (default) or GPT-OSS 20B through Groq.
+- Claims are labelled supported, uncertain or unsupported, and contradictions with the retrieved sources are marked.
+- A confidence score from 0 to 100, derived from claim support and retrieval scores ([formula](CONFIDENCE.md)).
+- Saved answers with their citations and claim results.
+- Structured summaries: TL;DR, key concepts, methodology, results and limitations.
 
 **Measuring**
-- A retrieval benchmark that compares BM25, dense and hybrid search on a bundled question set.
+- A retrieval benchmark comparing BM25, dense and hybrid search on a bundled question set.
 - Claim support, abstention and citation figures computed from your own saved answers.
-- An answer-level evaluation harness, available through the API and command line.
+- An answer-level evaluation harness, run from the command line or API.
 
 | Page | What it is for |
 |---|---|
-| Dashboard | Activity counts, confidence and grounding trends |
+| Dashboard | Activity counts and trends |
 | Ingest, Library | Adding and managing documents |
 | Paper Summary | A structured brief of one paper or passage |
 | Workspace | Asking questions and reading cited answers |
-| Source Trace, Verification | Inspecting cited passages and claim results |
-| Evaluation | Retrieval benchmark and answer-quality figures |
-| Settings | Model, number of passages, password, reset |
+| Source Trace, Verification | Inspecting cited passages and claim results of saved answers |
+| Evaluation | Retrieval benchmark and figures from your saved answers |
+| Settings | Model, number of passages, password, notifications, data reset |
 
 <a id="architecture"></a>
 ## 🏗️ Architecture
@@ -55,14 +71,16 @@ flowchart TD
     UI[Next.js app] -->|REST and server-sent events| API[FastAPI]
     API --> ING[Ingestion job: parse, chunk, embed]
     ING --> DB[(PostgreSQL + pgvector)]
-    API --> DENSE[Dense search]
-    API --> BM25[BM25 search]
+    API --> SPLIT[Split multi-part questions]
+    SPLIT --> DENSE[Dense search]
+    SPLIT --> BM25[BM25 search]
     DB --> DENSE
     DB --> BM25
     DENSE --> RRF[Reciprocal rank fusion]
     BM25 --> RRF
     RRF --> RERANK[Cross-encoder reranker, optional]
-    RERANK --> GEN[Groq: cited answer]
+    RERANK --> CTX[Context assembly]
+    CTX --> GEN[Groq: cited answer]
     GEN --> VER[Claim verification]
     VER --> DB
     API -.-> REDIS[(Redis cache)]
@@ -75,23 +93,29 @@ flowchart TD
 | Candidates | Dense and BM25 each return `top_k × 3`, fused with RRF (`k = 60`) |
 | Reranking | `ms-marco-MiniLM-L-6-v2`; on by default in code, off in `render.yaml` |
 | Generation | Temperature 0.1, up to 2,048 tokens, default `top_k` of 5 (range 1 to 20) |
-| Caching | Chunk embeddings 24 h, answers 1 h, `/retrieve` results 15 min |
+
+**Context assembly.** A question with several parts is split into up to four search queries. If the whole library is at most 2,400 words, every chunk is sent to the model. Otherwise the top results are kept and neighbouring chunks are added while the total stays within 2,400 words. `top_k` is therefore not a strict cap on what the model reads.
+
+| Path | Query splitting and context assembly | Used by |
+|---|---|---|
+| Answer pipeline | Yes | Workspace, evaluation harness |
+| Plain hybrid search | No | `/retrieve/` API, retrieval benchmark |
 
 Claim verification has two steps:
 
 | Step | Method | Applies to |
 |---|---|---|
 | Lexical screen | Word overlap, with number and negation checks | Every claim |
-| Model check | An LLM verdict, accepted for "supported" or "contradicted" only if its quote exists in the passage | Up to 8 claims not settled by the screen |
+| Model check | An LLM verdict; "supported" or "contradicted" is accepted only if its quote exists in the passage | Up to 8 claims not settled by the screen |
 
 ## 🔧 Engineering notes
 
-- **Accounts and isolation.** Passwords are hashed with bcrypt. Access tokens last 30 minutes and are held in memory. Refresh tokens last 30 days, rotate on use, are stored as hashes on the server and kept in an httpOnly cookie. Documents, jobs and answers are filtered by user. An address listed in `EVAL_ADMIN_EMAILS` cannot be newly registered.
+- **Accounts and isolation.** Passwords are hashed with bcrypt. Access tokens last 30 minutes and are held in memory. Refresh tokens last 30 days, rotate on use, are stored as hashes on the server and are kept in an httpOnly cookie. Documents, jobs and answers are filtered by user.
 - **URL ingestion.** Hosts that resolve to private or local addresses are rejected, the connection is made to the checked address, and each redirect is checked again.
 - **Uploads.** File contents are checked against the extension, with a 20 MB default limit.
-- **Request handling.** Per-route rate limits, request size limits, timeouts for non-streaming routes, security headers, request IDs and structured logs.
-- **Database.** Ten tables. Alembic migrations run at startup under an advisory lock.
-- **Degraded services.** A Redis failure is logged and the request continues without cache. A failed or slow verification call keeps the lexical result.
+- **Request handling.** Rate limits on the main write and model routes, request size limits, timeouts outside streaming generation, security headers, request IDs and structured logs.
+- **Database.** Alembic migrations run at startup under an advisory lock.
+- **Degraded services.** If Redis fails, the request continues without cache. If the verification call fails or times out, the lexical result is kept.
 - **Observability.** Optional OpenTelemetry tracing and a token-protected `/metrics` endpoint.
 
 <a id="evaluation"></a>
@@ -99,7 +123,7 @@ Claim verification has two steps:
 
 **No evaluation results are committed to this repository, so no accuracy or latency figures are claimed here.** The tooling is included so that results can be produced and checked.
 
-The bundled dataset has 64 questions (50 answerable, 14 unanswerable) over 7 short text documents, about 2,900 words in total.
+The bundled dataset has 64 questions (50 answerable, 14 unanswerable) over 7 short text documents: 2,908 words, or 25 chunks.
 
 | Tool | Measures | Calls an LLM | Run from |
 |---|---|---|---|
@@ -108,26 +132,27 @@ The bundled dataset has 64 questions (50 answerable, 14 unanswerable) over 7 sho
 
 How to read the results:
 - The corpus is small, so compare retrieval scores with the random-guess baseline.
+- The retrieval benchmark does not cover query splitting or context assembly.
 - Answer accuracy is graded by a different model (`qwen/qwen3.8-27b` by default), not by people.
 - Groundedness comes from the verifier, which uses the same model as the generator, so it is not an independent check.
 - The confidence score has not been calibrated against labelled outcomes.
+
+To run the answer harness (needs PostgreSQL, Redis and a Groq API key; writes `backend/eval/report.md`):
 
 ```bash
 cd backend
 python -m eval.evaluate
 ```
 
-This needs a migrated database, Redis and a Groq API key, and writes `backend/eval/report.md`.
-
-**Automated tests** (counts as of 24 December 2026):
+**Automated tests** (counted on 25 December 2026):
 
 | Suite | Tests |
 |---|---|
-| Backend (`pytest`) | 294 |
+| Backend (`pytest`) | 298 |
 | Frontend unit and component (`vitest`) | 108 |
 | End to end (`playwright`, mocked API) | 12 |
 
-CI also runs `ruff`, `mypy`, ESLint, a TypeScript check and a production build, and requires at least 86% backend coverage on `core` and `routes`, and 95% across the auth, ingest and summary routes.
+These are test counts, not a measure of answer quality. CI also runs `ruff`, `mypy`, ESLint, a TypeScript check and a production build, and requires at least 86% backend coverage on `core` and `routes`, and 95% across the auth, ingest and summary routes.
 
 ## 🧰 Tech stack
 
@@ -142,7 +167,7 @@ CI also runs `ruff`, `mypy`, ESLint, a TypeScript check and a production build, 
 ## 📁 Project structure
 
 ```text
-.
+Prism
 ├── backend/
 │   ├── core/          retrieval, generation, verification, auth, jobs
 │   ├── routes/        API routers
@@ -163,7 +188,7 @@ CI also runs `ruff`, `mypy`, ESLint, a TypeScript check and a production build, 
 
 ## 🚀 Getting started
 
-**Prerequisites:** a [Groq API key](https://console.groq.com), and either Docker with Compose, or Python 3.11 (the version CI uses), Node.js 20.9 or newer, PostgreSQL with pgvector and Redis. The embedding and reranker models are downloaded during the Docker build, or on first run otherwise.
+**Prerequisites:** a [Groq API key](https://console.groq.com), and either Docker with Compose, or Python 3.11, Node.js 20.9 or newer, PostgreSQL with pgvector, and Redis. The embedding and reranker models are downloaded during the Docker build, or on first use otherwise.
 
 ```bash
 git clone https://github.com/yamini-nlp/prism.git
@@ -182,7 +207,7 @@ docker compose up --build
 
 The app is at `http://localhost:3000`, the API at `http://localhost:8000` and Jaeger at `http://localhost:16686`.
 
-**Without Docker for the application code**
+**Running the application code without Docker**
 
 ```bash
 docker compose up -d postgres redis
@@ -208,7 +233,7 @@ npm run dev
 | `JWT_SECRET_KEY` | Token signing |
 | `ALLOWED_ORIGINS` | CORS allow-list |
 | `RERANKER_ENABLED` | Turns the cross-encoder on or off |
-| `EVAL_ADMIN_EMAILS` | Accounts allowed to start evaluation runs |
+| `EVAL_ADMIN_EMAILS` | Accounts allowed to start evaluation runs (register the account first, then add it) |
 | `EVAL_JUDGE_MODEL` | Model that grades evaluation answers |
 | `NEXT_PUBLIC_API_URL` | Backend address for the frontend (defaults to `http://localhost:8000`) |
 
@@ -226,9 +251,9 @@ Routes are under `/api/v1` unless shown otherwise. The OpenAPI schema is served 
 | `/documents/`, `/reset/` | List, delete, clear |
 | `/retrieve/`, `/generate/`, `/generate/options` | Search and answer |
 | `/generations/`, `/verify/`, `/summary/` | History, verification, summaries |
-| `/analytics/*` | Summary, quality, retrieval benchmark |
+| `/analytics/*` | Summary, answer quality, retrieval benchmark |
 | `/question-sets/*`, `/eval-runs/*` | Custom question sets and stored runs |
-| `/health`, `/metrics`, `/eval-report*` (no prefix) | Operations and latest report |
+| `/health`, `/metrics`, `/eval-report*` (no prefix) | Operations and latest evaluation report |
 
 <a id="limitations"></a>
 ## ⚠️ Limitations
@@ -236,21 +261,22 @@ Routes are under `/api/v1` unless shown otherwise. The OpenAPI schema is served 
 - No benchmark results are published yet.
 - Claims that pass the lexical screen are not re-checked by the model, so a claim that reuses the source's words but changes its meaning can be marked supported.
 - A "supported" label means supported by the retrieved passages, not that the statement is true.
-- The evaluation harness, custom question sets and run history have no user interface.
-- Vector search is an exact scan, and the BM25 index is rebuilt for each query. This has not been load-tested and is unlikely to suit large libraries.
+- Starting evaluation runs, managing question sets and browsing run history have no user interface.
+- Vector search is an exact scan and the BM25 index is rebuilt for each search. This has not been load-tested and is unlikely to suit large libraries.
+- Ingestion jobs run inside the API process, so a restart interrupts them.
 - Scanned or image-only PDFs are not supported (no OCR). Legacy binary `.doc` files are rejected.
 - Summaries use only the first 12,000 characters.
 - The embedding and reranker models were trained mainly on English text.
-- Document text retrieved for a question, or submitted for summary, is sent to Groq.
+- Text from your documents is sent to Groq when you ask a question, verify an answer or request a summary.
 - Rate limits and metrics are kept in process memory.
-- The refresh token is returned to the browser before it is stored in the httpOnly cookie, so a script running in the page could read it.
-- No password reset, email verification or document sharing between accounts.
-- `render.yaml` targets a free instance, so the first request after idle time can be slow.
+- The refresh token passes through browser JavaScript before it is stored in the httpOnly cookie, so a malicious script in the page could read it.
+- There is no password reset, email verification or document sharing between accounts.
+
 
 ---
 
 <div align="center">
 
-Built by [Yamini](https://github.com/yamini-nlp)
+Built by [Yamini G](https://github.com/yamini-nlp)
 
 </div>
