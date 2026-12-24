@@ -244,7 +244,7 @@ function AiMessage({ msg, onRegenerate, canRegenerate }: { msg: Message; onRegen
             )}
           </>
         )}
-        {msg.confidence !== undefined && !msg.streaming && (
+        {msg.confidence !== undefined && !msg.streaming && !msg.errored && (
           <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 9 }}>
             <span style={{ fontSize: 11, color: C.textMuted, fontWeight: 600 }}>Confidence</span>
             <div style={{ ...S.cbarWrap, flex: 1 }}>
@@ -373,10 +373,11 @@ export default function WorkspacePage() {
     error: historyErrorObject,
     refetch: refetchHistory,
     isRefetching: historyRefetching,
+    isFetchedAfterMount: historyFetched,
   } = useGenerations();
 
   useEffect(() => {
-    if (hydratedRef.current || historyLoading || !serverGenerations) return;
+    if (hydratedRef.current || !historyFetched || !serverGenerations) return;
     hydratedRef.current = true;
     const resetAt = readConversationResetAt();
     setMessages(current => {
@@ -384,9 +385,9 @@ export default function WorkspacePage() {
       return [...messagesFromGenerations(serverGenerations, resetAt, known), ...current];
     });
     setHydrated(true);
-  }, [serverGenerations, historyLoading]);
+  }, [serverGenerations, historyFetched]);
 
-  const historyReady = !historyLoading;
+  const historyReady = !historyLoading && (historyFetched || historyError);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
