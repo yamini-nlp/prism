@@ -82,7 +82,7 @@ async def summarize(request: Request, body: schemas.SummaryRequest, current_user
             status_code=502,
         ) from exc
 
-    content = response.choices[0].message.content
+    content = response.choices[0].message.content if response.choices else None
     if not content or not content.strip():
         raise AppError("The summarization model returned an empty response.", code="summary_generation_failed", status_code=502)
 
