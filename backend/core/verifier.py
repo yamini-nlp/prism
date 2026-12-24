@@ -8,14 +8,14 @@ from core.llm_config import VERIFIER_MODEL
 
 logger = logging.getLogger("prism")
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _LIST_MARKER_RE = re.compile(r"(?m)^[ \t]*(?:\d{1,3}[.)]|[-*•])[ \t]+")
 _HAS_CONTENT_RE = re.compile(r"[A-Za-z]{2,}|\d{2,}")
 _CITATION_RE = re.compile(r"\s*\[\s*\d+(?:\s*,\s*\d+)*\s*\]")
 _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _ABSTENTION_RE = re.compile(
-    r"(?:\b(?:context|documents?|sources?|passages?|provided (?:text|information|material))\b[^.!?]{0,60}?"
+    r"(?:\b(?:context|documents?|sources?|passages?|excerpts?|chunks?|provided (?:text|information|material))\b[^.!?]{0,60}?"
     r"\b(?:does not|do not|doesn't|don't|did not|cannot|can't)\b[^.!?]{0,20}?"
     r"\b(?:contain|provide|mention|include|specify|state|say|discuss|address|describe|indicate|give|offer)\w*)"
     r"|(?:\b(?:not|no) (?:enough|sufficient) information\b)"
