@@ -14,6 +14,22 @@ A question answering application for your own research documents, with cited ans
 
 </div>
 
+---
+
+## 🖼️ Screenshots
+
+Captured using the bundled sample documents.
+
+| Workspace | Source Trace |
+|---|---|
+| ![Cited answer with claim checks](docs/screenshots/workspace.png) | ![Cited passages and scores](docs/screenshots/source-trace.png) |
+
+| Verification | Evaluation |
+|---|---|
+| ![Claim labels for an answer](docs/screenshots/verification.png) | ![Retrieval benchmark results](docs/screenshots/evaluation.png) |
+
+---
+
 ## 🎯 Motivation
 
 A fluent answer is not necessarily a supported one. Prism is meant for students and researchers who want to question a set of documents, see which passages an answer relied on, and see which of its statements those passages do or do not support.
