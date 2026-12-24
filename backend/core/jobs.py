@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,6 +7,8 @@ from core.models import Job
 from core.db import ensure_session
 
 TERMINAL_STATUSES = {"complete", "failed", "cancelled"}
+INGEST_STALE_AFTER = timedelta(minutes=30)
+INGEST_STALE_MESSAGE = "Processing stopped, most likely because the server restarted. Please try again."
 
 
 async def create_job(db: AsyncSession, session_id: Optional[str] = None, started_by_user_id: Optional[uuid.UUID] = None) -> str:
@@ -104,6 +106,13 @@ async def is_job_cancelled(db: AsyncSession, job_id: str) -> bool:
     return job is not None and job.status == "cancelled"
 
 
+def _is_stale_ingest(job: Job) -> bool:
+    if job.session_id is None or job.status in TERMINAL_STATUSES or job.updated_at is None:
+        return False
+    updated_at = job.updated_at if job.updated_at.tzinfo else job.updated_at.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - updated_at > INGEST_STALE_AFTER
+
+
 async def get_job(db: AsyncSession, job_id: str):
     try:
         job_uuid = uuid.UUID(job_id)
@@ -112,6 +121,11 @@ async def get_job(db: AsyncSession, job_id: str):
     job = await db.get(Job, job_uuid, populate_existing=True)
     if job is None:
         return None
+    if _is_stale_ingest(job):
+        job.status = "failed"
+        job.stage = "error"
+        job.error = INGEST_STALE_MESSAGE
+        await db.commit()
     return {"status": job.status, "stage": job.stage, "result": job.result, "error": job.error}
 
 
