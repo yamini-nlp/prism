@@ -233,7 +233,10 @@ async def list_documents(
 
     filters = [Document.session_id == session_id]
     if source_type:
-        filters.append(Document.source_type == source_type)
+        matches = [Document.source_type == source_type]
+        suffixes = {"pdf": (".pdf",), "docx": (".docx", ".doc")}.get(source_type, ())
+        matches += [and_(Document.source_type == "text", Document.source.ilike(f"%{suffix}")) for suffix in suffixes]
+        filters.append(or_(*matches))
     if status:
         filters.append(Document.status == status)
     if date_from:
