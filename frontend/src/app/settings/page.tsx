@@ -244,7 +244,7 @@ export default function SettingsPage() {
         <span style={{ ...S.tagIndigo, marginBottom: 12 }}>Settings</span>
         <h1 style={{ ...S.heading, fontSize: 38, marginTop: 10, marginBottom: 6 }}>Account &amp; Preferences</h1>
         <p style={{ color: C.textSec, fontSize: 15, marginBottom: 28 }}>
-          Manage your profile, appearance, notifications, and data.
+          Manage your profile, password, notifications, answer settings, and data.
         </p>
 
         <div className="pr-settings-grid">
@@ -331,7 +331,7 @@ export default function SettingsPage() {
               <div style={{ display: "flex", alignItems: "flex-start", gap: 9, padding: "11px 15px", borderRadius: 10, background: "rgba(212,98,42,0.06)", border: "1px solid rgba(212,98,42,0.14)", marginBottom: 18 }}>
                 <Info size={14} color={C.orange} style={{ flexShrink: 0, marginTop: 1 }} />
                 <p style={{ fontSize: 12, color: C.textSec, lineHeight: 1.55 }}>
-                  Choose a new password of at least 8 characters. We'll verify your current password before making the change, and you'll need to sign in again on other devices afterward.
+                  Choose a new password of at least 8 characters. We'll verify your current password before making the change, and all signed-in sessions will need to sign in again once their current access expires.
                 </p>
               </div>
 
@@ -410,7 +410,7 @@ export default function SettingsPage() {
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 18 }}>
                 {[
-                  { key: "evaluationComplete" as const, label: "Evaluation runs finish", desc: "Notify me when a manual evaluation re-run completes." },
+                  { key: "evaluationComplete" as const, label: "Benchmark finishes", desc: "Notify me when a retrieval benchmark run completes." },
                   { key: "ingestionErrors" as const, label: "Ingestion errors", desc: "Notify me if a document upload or ingest job fails." },
                 ].map((item, i, arr) => (
                   <div key={item.key} style={{
@@ -615,7 +615,7 @@ export default function SettingsPage() {
                   style={{ marginTop: 18, padding: 16, borderRadius: 12, background: C.redBg, border: "1px solid rgba(220,38,38,0.2)" }}
                 >
                   <p style={{ fontSize: 12.5, color: C.text, marginBottom: 10, lineHeight: 1.55 }}>
-                    Type <strong>DELETE</strong> to confirm. All documents, chunks, and derived data for your workspace will be removed immediately.
+                    Type <strong>DELETE</strong> to confirm. All documents and chunks will be removed immediately. Saved answers are kept.
                   </p>
                   <input
                     type="text"
