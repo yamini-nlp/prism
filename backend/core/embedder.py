@@ -76,7 +76,8 @@ def _validate_session_id(session_id: str) -> str:
 
 
 def _tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower())
+    tokens = re.findall(r"[a-z0-9]+", text.lower())
+    return [t[:-1] if len(t) > 3 and t.endswith("s") and not t.endswith("ss") else t for t in tokens]
 
 
 def _build_bm25(chunks: list):
@@ -144,12 +145,14 @@ async def invalidate_session_cache(session_id: str) -> None:
 
 
 def chunk_text(text: str, chunk_size: int = 160, overlap: int = 30) -> list[str]:
-    text = re.sub(r'\s+', ' ', text).strip()
-    words = text.split()
+    words: list[tuple[str, str]] = []
+    for line in text.replace("\x00", "").splitlines():
+        for position, word in enumerate(line.split()):
+            words.append(("\n" if position == 0 else " ", word))
     result, start = [], 0
     while start < len(words):
         end = min(start + chunk_size, len(words))
-        chunk = ' '.join(words[start:end]).strip()
+        chunk = "".join(separator + word for separator, word in words[start:end]).strip()
         if len(chunk) > 30:
             result.append(chunk)
         if end == len(words):
