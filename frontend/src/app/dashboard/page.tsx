@@ -88,7 +88,7 @@ const tooltipStyle = {
 export default function DashboardPage() {
   const documentsQuery = useDocuments({ refetchInterval: 15_000, refetchIntervalInBackground: true });
   const analyticsQuery = useAnalyticsSummary();
-  const evalQuery = useEvalReport({ refetchInterval: 15_000, refetchIntervalInBackground: true });
+  const evalQuery = useEvalReport();
 
   const isLoading = documentsQuery.isLoading || analyticsQuery.isLoading;
   const isError = documentsQuery.isError || analyticsQuery.isError;
