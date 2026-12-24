@@ -153,7 +153,7 @@ export default function DashboardPage() {
       color: "#3b82f6",
     },
     {
-      label: "Avg. Verification Confidence",
+      label: "Avg. Grounding Score",
       value: analytics?.verifications.average_grounding_score ?? evalGroundedness ?? 0,
       decimals: 1,
       suffix: "%",
@@ -242,9 +242,9 @@ export default function DashboardPage() {
                   {s.unavailable ? "—" : <CountUp value={s.value} decimals={s.decimals} suffix={s.suffix} />}
                 </div>
                 <div style={{ fontSize: 11, color: C.textMuted }}>
-                  {s.label === "Total Documents" && "Across your session"}
+                  {s.label === "Total Documents" && "In your account"}
                   {s.label === "Total Generations" && "Queries answered"}
-                  {s.label === "Avg. Verification Confidence" && (analytics?.verifications.average_grounding_score != null ? "From live verifications" : evalGroundedness != null ? "From offline eval report" : "Ask a question to see this")}
+                  {s.label === "Avg. Grounding Score" && (analytics?.verifications.average_grounding_score != null ? "From live verifications" : evalGroundedness != null ? "From the latest evaluation run" : "Ask a question to see this")}
                   {s.label === "Active Jobs" && "Currently processing"}
                 </div>
               </motion.div>
@@ -273,7 +273,7 @@ export default function DashboardPage() {
         {!isLoading && !isError && !showEmptyState && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" style={{ marginBottom: 40 }}>
 
-            <ChartCard title="Documents Ingested Over Time" hint="Cumulative total across your session">
+            <ChartCard title="Documents Ingested Over Time" hint="Cumulative total in your account">
               {documentsSeries.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={documentsSeries} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
@@ -323,7 +323,7 @@ export default function DashboardPage() {
             </ChartCard>
 
             <ChartCard
-              title="Hallucination / Verification Pass Rate"
+              title="Claim Grounding"
               hint={hasLiveVerifications ? "Average grounding score per day (%)" : evalRows.length > 0 ? "Supported claim rate per evaluation question" : undefined}
             >
               {hasLiveVerifications && liveVerificationSeries.length > 0 ? (
