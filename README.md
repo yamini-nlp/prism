@@ -22,11 +22,11 @@ Captured using the bundled sample documents.
 
 | Workspace | Source Trace |
 |---|---|
-| ![Cited answer with claim checks](docs/screenshots/workspace.png) | ![Cited passages and scores](docs/screenshots/source-trace.png) |
+| ![Cited answer with claim checks](docs/workspace.png) | ![Cited passages and scores](docs/source-trace.png) |
 
 | Verification | Evaluation |
 |---|---|
-| ![Claim labels for an answer](docs/screenshots/verification.png) | ![Retrieval benchmark results](docs/screenshots/evaluation.png) |
+| ![Claim labels for an answer](docs/verification.png) | ![Retrieval benchmark results](docs/evaluation.png) |
 
 ---
 
