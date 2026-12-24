@@ -185,11 +185,18 @@ async function doRefresh(): Promise<string | null> {
   }
 }
 
+async function refreshAcrossTabs(): Promise<string | null> {
+  if (typeof navigator === "undefined" || !navigator.locks) {
+    return doRefresh();
+  }
+  return navigator.locks.request("prism-refresh", () => doRefresh());
+}
+
 export async function refreshAccessToken(): Promise<string | null> {
   if (refreshInFlight) {
     return refreshInFlight;
   }
-  refreshInFlight = doRefresh().finally(() => {
+  refreshInFlight = refreshAcrossTabs().finally(() => {
     refreshInFlight = null;
   });
   return refreshInFlight;
