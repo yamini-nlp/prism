@@ -256,7 +256,7 @@ export default function PaperSummaryPage() {
               Summarize a paper
             </h1>
             <p style={{ fontSize: 14.5, color: "var(--text-secondary)", marginBottom: 28, lineHeight: 1.6, maxWidth: 620 }}>
-              Upload a paper, link to one, or paste its text. Prism reads it and returns a structured summary: the main idea, key concepts, methodology, results and limitations.
+              Upload a paper, link to one, or paste its text. Prism reads it and returns a structured summary: the main idea, key concepts, methodology, results and limitations. Only the first 12,000 characters are summarized.
             </p>
 
             <div style={{ display: "flex", gap: 8, marginBottom: 22, flexWrap: "wrap" }}>
@@ -356,7 +356,7 @@ export default function PaperSummaryPage() {
                     style={{ ...S.input, borderColor: inputError ? C.red : undefined }}
                   />
                   <div style={{ fontSize: 12, color: C.textMuted, marginTop: 7 }}>
-                    Works with arXiv, PubMed, ACL Anthology, direct PDF links and most research sites.
+                    Works with public web pages and direct PDF links.
                   </div>
                 </div>
               )}
@@ -589,9 +589,11 @@ export default function PaperSummaryPage() {
                   </button>
                 </Link>
               )}
-              <Link href="/source-trace" style={{ textDecoration: "none" }}>
-                <button className="btn-secondary">View Source Trace</button>
-              </Link>
+              {view.ingested && (
+                <Link href="/library" style={{ textDecoration: "none" }}>
+                  <button className="btn-secondary">View Library</button>
+                </Link>
+              )}
               <button className="btn-secondary" onClick={handleReset}>
                 Summarize Another Paper
               </button>
