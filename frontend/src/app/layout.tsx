@@ -35,7 +35,7 @@ const jetbrains = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: "Prism — Research Intelligence",
-  description: "Transform complex academic content into clear, grounded, and verifiable insights.",
+  description: "Ask questions about your documents and check the cited passages behind each answer.",
   icons: {
     icon: [
       { url: "/favicon.ico", sizes: "any" },
