@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.llm_config import DEFAULT_MODEL, SUPPORTED_MODELS, TOP_K_DEFAULT, TOP_K_MAX, TOP_K_MIN
@@ -14,14 +14,14 @@ class JobAcceptedResponse(BaseModel):
 class TextIngestRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    text: str
-    source: str = "Manual Input"
+    text: str = Field(max_length=500_000)
+    source: str = Field(default="Manual Input", max_length=255)
 
 
 class URLIngestRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    url: str
+    url: str = Field(max_length=2048)
 
 
 class RetrievedChunk(BaseModel):
@@ -45,7 +45,7 @@ class RetrieveResponse(BaseModel):
 class GenerateRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    query: str
+    query: str = Field(max_length=4000)
     top_k: int = Field(default=TOP_K_DEFAULT, ge=TOP_K_MIN, le=TOP_K_MAX)
     model: str = DEFAULT_MODEL
     regenerate: bool = False
@@ -79,8 +79,8 @@ class GenerateOptionsResponse(BaseModel):
 class SummaryRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    text: str
-    source: str = "Document"
+    text: str = Field(max_length=500_000)
+    source: str = Field(default="Document", max_length=2048)
 
 
 class SummaryResult(BaseModel):
@@ -103,8 +103,8 @@ class SummaryResponse(BaseModel):
 class VerifyRequest(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    answer: str
-    context_chunks: list[str]
+    answer: str = Field(max_length=20_000)
+    context_chunks: list[Annotated[str, Field(max_length=20_000)]] = Field(max_length=50)
 
 
 class ClaimResult(BaseModel):
