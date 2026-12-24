@@ -499,7 +499,7 @@ export default function IngestPage() {
                 </div>
               ) : (
                 <div style={{ fontSize: 12, color: C.textMuted, marginTop: 7, marginBottom: 16 }}>
-                  Supports arXiv, PubMed, ACL Anthology, and most research sites.
+                  Fetches public web pages and direct PDF links.
                 </div>
               )}
               <button
