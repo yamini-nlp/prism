@@ -4,6 +4,7 @@ import logging
 import re
 from typing import cast, Iterable
 from core.embedder import hybrid_search
+from core.retrieval import retrieve_context
 from core.verifier import split_into_claims, verify_claims_async, summarize_grounding, is_abstention, claim_support_weight
 from core.llm_config import DEFAULT_MODEL, SUPPORTED_MODELS, TOP_K_DEFAULT, TOP_K_MAX, TOP_K_MIN, VERIFIER_MODEL
 from core.db import AsyncSessionLocal, ensure_session
@@ -26,6 +27,12 @@ SYSTEM_PROMPT = """You are Prism, a research intelligence assistant. Your job is
 
 Rules:
 - Only use information present in the provided context.
+- Read every source before answering. A fact needed for one part of a question may appear in a different source from the rest.
+- Answer every part of the question separately. If only some parts are answerable, answer those and name the parts that are not.
+- You may combine facts across sources and apply simple reasoning, such as comparing a number of attendees with room capacities, then following the chosen item to its location.
+- Treat abbreviations and full names as the same entity when the context makes the link clear.
+- Match each number to the exact item it describes. Never transfer a limit, period or count from one item or category to another.
+- If sources disagree, state both values with their citations and say which one the text marks as current, if it does.
 - If the context does not contain enough information to answer, say so clearly.
 - Always be precise and academic in tone.
 - Do not hallucinate facts, numbers, or claims not present in the context.
@@ -218,7 +225,7 @@ async def stream_rag(query: str, session_id: str, top_k: int = TOP_K_DEFAULT, mo
     try:
         async with AsyncSessionLocal() as db:
             retrieved = await asyncio.wait_for(
-                hybrid_search(db, query, session_id, top_k=top_k),
+                retrieve_context(db, query, session_id, top_k, search=hybrid_search),
                 timeout=RETRIEVAL_TIMEOUT_SECONDS,
             )
     except asyncio.TimeoutError:
@@ -284,7 +291,7 @@ async def stream_rag(query: str, session_id: str, top_k: int = TOP_K_DEFAULT, mo
                 temperature=0.1,
                 max_tokens=2048,
                 stream=True,
-                extra_body={"reasoning_effort": "low"},
+                extra_body={"reasoning_effort": "medium"},
             ),
             timeout=FIRST_TOKEN_TIMEOUT_SECONDS,
         )
