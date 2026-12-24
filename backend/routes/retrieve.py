@@ -35,7 +35,7 @@ def _retrieve_cache_key(session_id: str, query: str, top_k: int, fingerprint: st
 @limiter.limit("60/minute")
 async def retrieve(
     request: Request,
-    query: str = Query(..., description="Search query"),
+    query: str = Query(..., max_length=4000, description="Search query"),
     top_k: int = Query(5, ge=1, le=20, description="Number of chunks to retrieve"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
