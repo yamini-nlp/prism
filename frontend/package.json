@@ -1,4 +1,4 @@
-{
+ {
   "name": "frontend",
   "version": "0.1.0",
   "private": true,
@@ -12,22 +12,22 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@hookform/resolvers": "^3.9.1",
+    "@hookform/resolvers": "^5.9.2",
     "@tanstack/react-query": "^5.62.7",
     "clsx": "^2.1.1",
     "framer-motion": "^12.38.0",
     "lucide-react": "^1.7.0",
-    "next": "16.2.2",
+    "next": "^16.4.6",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "react-hook-form": "^7.54.0",
+    "react-hook-form": "^7.94.0",
     "recharts": "^3.8.1",
-    "zod": "^3.24.1",
+    "zod": "^4.6.7",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
     "@eslint/js": "^9",
-    "@next/eslint-plugin-next": "16.2.2",
+    "@next/eslint-plugin-next": "^16.4.6",
     "@playwright/test": "^1.49.1",
     "@tailwindcss/postcss": "^4",
     "@testing-library/jest-dom": "^6.6.3",
